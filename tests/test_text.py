@@ -1,3 +1,5 @@
+import pytest
+
 from docuquery.text import split_sentences, stem, tokenize
 
 
@@ -19,8 +21,77 @@ def test_tokenize_handles_non_ascii_letters():
 
 def test_stem_folds_common_plurals():
     assert stem("chunks") == "chunk"
-    assert stem("queries") == "query"
+    assert stem("queries") == stem("query") == "queri"
     assert stem("classes") == "class"
+
+
+@pytest.mark.parametrize(
+    ("plural", "singular"),
+    [
+        ("boxes", "box"),
+        ("patches", "patch"),
+        ("indexes", "index"),
+        ("movies", "movie"),
+        ("cookies", "cookie"),
+        ("caches", "cache"),
+        ("branches", "branch"),
+        ("dishes", "dish"),
+        ("queries", "query"),
+        ("copies", "copy"),
+        ("sizes", "size"),
+        ("houses", "house"),
+        ("keys", "key"),
+        ("ties", "tie"),
+        ("processes", "process"),
+    ],
+)
+def test_plural_and_singular_give_the_same_term(plural: str, singular: str):
+    assert tokenize(plural) == tokenize(singular)
+    assert len(tokenize(plural)) == 1
+
+
+def test_tokenize_folds_case_beyond_lowercase():
+    assert tokenize("STRASSE") == tokenize("straße") == tokenize("Strasse")
+
+
+def test_split_sentences_keeps_abbreviations_whole():
+    text = "Ask Dr. Smith about the pager. Use e.g. the staging cluster. Done now."
+    assert split_sentences(text) == [
+        "Ask Dr. Smith about the pager.",
+        "Use e.g. the staging cluster.",
+        "Done now.",
+    ]
+
+
+def test_split_sentences_never_returns_code_fence_lines():
+    text = (
+        "Run the deploy command first.\n\n"
+        "```bash\n"
+        "harbor release deploy --tag v1 --region eu. Then wait.\n"
+        "```\n\n"
+        "Check the dashboard afterwards.\n"
+        "~~~\nmore code in a tilde fence here\n~~~\n"
+    )
+    assert split_sentences(text) == [
+        "Run the deploy command first.",
+        "Check the dashboard afterwards.",
+    ]
+
+
+def test_split_sentences_handles_a_chunk_that_starts_or_ends_inside_a_fence():
+    ends_inside = "Prose before the block.\n```python\nprint('never quoted as a sentence')"
+    assert split_sentences(ends_inside) == ["Prose before the block."]
+    starts_inside = (
+        "tail of code from above\n```\nProse in between.\n```sh\nls -la /srv/data now\n"
+    )
+    assert split_sentences(starts_inside) == ["Prose in between."]
+
+
+def test_split_sentences_can_treat_fences_as_plain_text():
+    assert split_sentences("```\nNot code in a text file.\n```", code_fences=False) == [
+        "``` Not code in a text file.",
+        "```",
+    ]
 
 
 def test_stem_leaves_short_and_non_plural_words_alone():

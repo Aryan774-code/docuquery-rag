@@ -21,7 +21,7 @@ HEADING_SEPARATOR = " > "
 _WORD_RE = re.compile(r"\S+")
 _ATX_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?!\S)(.*)$")
 _SETEXT_UNDERLINE_RE = re.compile(r"^ {0,3}(=+|-+)\s*$")
-_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _FRONT_MATTER_KEY_RE = re.compile(r"^\w[\w .-]*:")
 _ITEM_RE = re.compile(r"^\s*(?:(?:[-*+>]|\d{1,9}[.)])\s+\S|\|)")
 
@@ -83,7 +83,7 @@ def _classify_markdown(lines: list[str]) -> tuple[dict[int, tuple[int, str]], se
     fence = ""
     for number in range(position, len(lines)):
         line = lines[number]
-        marker = _FENCE_RE.match(line)
+        marker = FENCE_RE.match(line)
         if fence:
             code.add(number)
             if marker and marker[1].startswith(fence) and not marker[2].strip():
@@ -132,7 +132,7 @@ def _is_lone_text_line(
     return is_text(number) and plain and not is_text(number - 1)
 
 
-def _ends_sentence(word: str, *, first_on_line: bool) -> bool:
+def ends_sentence(word: str, *, first_on_line: bool) -> bool:
     """Guess whether ``word`` is the last one of a sentence."""
     bare = word.rstrip(_CLOSING_MARKS)
     if not bare.endswith(_SENTENCE_ENDS):
@@ -199,7 +199,7 @@ def parse_document(text: str, *, markdown: bool) -> tuple[list[Word], list[Secti
                 in_code
                 or after_code
                 or _ITEM_RE.match(line)
-                or _ends_sentence(
+                or ends_sentence(
                     text[previous.start : previous.end],
                     first_on_line=first < 2 or words[first - 2].line != previous.line,
                 )
@@ -209,7 +209,7 @@ def parse_document(text: str, *, markdown: bool) -> tuple[list[Word], list[Secti
             section.sentences.extend(
                 index
                 for index in range(first + 1, len(words))
-                if _ends_sentence(
+                if ends_sentence(
                     text[words[index - 1].start : words[index - 1].end],
                     first_on_line=index - 1 == first,
                 )
