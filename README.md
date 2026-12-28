@@ -78,7 +78,7 @@ Messages API request and returns the model's reply.
 Requires Python 3.11 or newer.
 
 ```bash
-git clone <this repository>
+git clone https://github.com/Aryan774-code/docuquery-rag.git
 cd docuquery-rag
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
