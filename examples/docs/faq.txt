@@ -1,0 +1,13 @@
+Harbor FAQ (sample data)
+
+Who do I contact when a build fails?
+Post in the build-help channel first. If nobody answers within thirty minutes, page the on-call engineer.
+
+Where are the logs stored?
+Application logs are stored for fourteen days in the central log store. Audit logs are kept for one year.
+
+How do I rotate an API token?
+Open the settings page, choose Tokens, and select Rotate. The old token keeps working for one hour so running jobs are not interrupted.
+
+What is the size limit for uploads?
+Uploads are limited to 50 megabytes per file. Larger files must be split before uploading.
