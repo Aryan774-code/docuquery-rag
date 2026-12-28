@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ from docuquery.chunking import (
     Chunk,
     chunk_text,
     decode_document,
+    is_safe_source,
     iter_files,
     validate_chunk_settings,
 )
@@ -24,7 +27,7 @@ from docuquery.text import tokenize
 
 # Raise this whenever the file layout, the chunker or the tokenizer changes:
 # incremental updates reuse stored chunks and terms only within one version.
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 DEFAULT_INDEX_PATH = Path(".docuquery") / "index.json"
 
 
@@ -85,13 +88,37 @@ class DocIndex:
     sources: list[str] = field(default_factory=list)
     files: dict[str, str] = field(default_factory=dict)
 
-    def search(self, query: str, top_k: int = 4) -> list[RetrievedChunk]:
-        """Return the ``top_k`` chunks that best match ``query``, best first."""
-        hits = self.bm25.search(tokenize(query), top_k=top_k)
-        return [
-            RetrievedChunk(chunk=self.chunks[doc_id], score=score, rank=rank)
-            for rank, (doc_id, score) in enumerate(hits, start=1)
-        ]
+    def search(
+        self,
+        query: str,
+        top_k: int = 4,
+        *,
+        sources: Sequence[str] = (),
+        min_score: float | None = None,
+    ) -> list[RetrievedChunk]:
+        """Return the ``top_k`` chunks that best match ``query``, best first.
+
+        ``sources`` is a list of shell-style patterns such as ``guides/*.md``;
+        when it is not empty, only chunks whose source path matches at least
+        one of them are returned. A ``*`` also matches ``/``, and letter case
+        matters. ``min_score`` drops chunks with a lower BM25 score. Both are
+        applied before ``top_k``, and ranks count the chunks that are left.
+        """
+        if top_k <= 0:
+            return []
+        scores = self.bm25.scores(tokenize(query))
+        ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+        hits: list[RetrievedChunk] = []
+        for doc_id, score in ranked:
+            chunk = self.chunks[doc_id]
+            if min_score is not None and score < min_score:
+                break
+            if sources and not any(fnmatchcase(chunk.source, pattern) for pattern in sources):
+                continue
+            hits.append(RetrievedChunk(chunk=chunk, score=score, rank=len(hits) + 1))
+            if len(hits) == top_k:
+                break
+        return hits
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the whole index to a JSON-compatible dict."""
@@ -132,10 +159,22 @@ class DocIndex:
                 sources=[str(source) for source in data["sources"]],
                 files={str(name): str(digest) for name, digest in data["files"].items()},
             )
+            validate_chunk_settings(index.chunk_size, index.overlap)
         except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as exc:
             raise IndexFormatError(f"index file is malformed: {exc!r}") from exc
         if len(index.bm25) != len(index.chunks):
             raise IndexFormatError("index file is inconsistent: chunk and posting counts differ")
+        for name in (*index.files, *index.sources):
+            if not is_safe_source(name):
+                raise IndexFormatError(
+                    f"index file is malformed: {name!r} is not a path inside the folder"
+                )
+        known = set(index.files)
+        for name in (*index.sources, *(chunk.source for chunk in index.chunks)):
+            if name not in known:
+                raise IndexFormatError(
+                    f"index file is inconsistent: {name!r} is not among the indexed files"
+                )
         return index
 
     def save(self, path: Path) -> None:
@@ -173,6 +212,18 @@ class DocIndex:
         return cls.from_dict(data)
 
 
+def is_index_file(path: Path) -> bool:
+    """Whether ``path`` holds a docuquery index of any format version.
+
+    This is what ``docuquery index`` checks before it replaces a file.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and "format_version" in data and "chunks" in data
+
+
 @dataclass(frozen=True, slots=True)
 class IndexUpdate:
     """A freshly built index and how the files compare with the previous one.
@@ -180,6 +231,8 @@ class IndexUpdate:
     ``reused`` tells whether stored chunks could be reused at all; without a
     compatible previous index every file is listed in ``added``. ``undecodable``
     lists files that are not valid UTF-8 and were indexed with replacements.
+    ``skipped`` lists ``(file, reason)`` for files that were left out: files
+    that could not be read and links that lead out of the document folder.
     """
 
     index: DocIndex
@@ -189,6 +242,22 @@ class IndexUpdate:
     removed: list[str] = field(default_factory=list)
     unchanged: list[str] = field(default_factory=list)
     undecodable: list[str] = field(default_factory=list)
+    skipped: list[tuple[str, str]] = field(default_factory=list)
+
+
+def _read_files(
+    root: Path, skipped: list[tuple[str, str]]
+) -> Iterator[tuple[str, bytes]]:
+    """Yield ``(source, bytes)`` for each readable document under ``root``.
+
+    Files that cannot be read, and links that lead out of ``root``, are added
+    to ``skipped`` with the reason instead of ending the run.
+    """
+    for source, path in iter_files(root, on_skip=lambda name, why: skipped.append((name, why))):
+        try:
+            yield source, path.read_bytes()
+        except OSError as exc:
+            skipped.append((source, f"it cannot be read ({exc.strerror or type(exc).__name__})"))
 
 
 def update_index(
@@ -223,8 +292,7 @@ def update_index(
         built_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
     )
     update = IndexUpdate(index=index, reused=previous is not None)
-    for source, path in iter_files(root):
-        data = path.read_bytes()
+    for source, data in _read_files(root, update.skipped):
         digest = hashlib.sha256(data).hexdigest()
         index.files[source] = digest
         text, is_valid = decode_document(data)
@@ -254,3 +322,57 @@ def build_index(
 ) -> DocIndex:
     """Chunk every supported file under ``root`` and index the chunks with BM25."""
     return update_index(root, chunk_size=chunk_size, overlap=overlap).index
+
+
+@dataclass(frozen=True, slots=True)
+class IndexStatus:
+    """How the files in a folder compare with the files an index was built from.
+
+    ``skipped`` lists ``(file, reason)`` for files that could not be compared.
+    They count as removed if the index contains them.
+    """
+
+    changed: list[str] = field(default_factory=list)
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    unchanged: list[str] = field(default_factory=list)
+    skipped: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def stale(self) -> bool:
+        """Whether any file was changed, added or removed since the index was built."""
+        return bool(self.changed or self.added or self.removed)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialise the comparison to a JSON-compatible dict."""
+        return {
+            "stale": self.stale,
+            "changed": self.changed,
+            "added": self.added,
+            "removed": self.removed,
+            "unchanged": len(self.unchanged),
+            "skipped": [{"file": name, "reason": reason} for name, reason in self.skipped],
+        }
+
+
+def index_status(index: DocIndex, root: Path) -> IndexStatus:
+    """Compare the SHA-256 of every document under ``root`` with those in ``index``.
+
+    Every file is read, nothing is written.
+
+    Raises:
+        NotADirectoryError: if ``root`` is not an existing directory.
+    """
+    status = IndexStatus()
+    seen: set[str] = set()
+    for source, data in _read_files(root, status.skipped):
+        seen.add(source)
+        stored = index.files.get(source)
+        if stored is None:
+            status.added.append(source)
+        elif stored == hashlib.sha256(data).hexdigest():
+            status.unchanged.append(source)
+        else:
+            status.changed.append(source)
+    status.removed.extend(source for source in index.files if source not in seen)
+    return status

@@ -26,8 +26,8 @@ class BM25Index:
     """
 
     def __init__(self, k1: float = 1.5, b: float = 0.75) -> None:
-        if k1 < 0:
-            raise ValueError("k1 must be non-negative")
+        if not math.isfinite(k1) or k1 < 0:
+            raise ValueError("k1 must be a non-negative finite number")
         if not 0.0 <= b <= 1.0:
             raise ValueError("b must be between 0 and 1")
         self.k1 = k1
@@ -122,10 +122,13 @@ class BM25Index:
         """Rebuild an index from :meth:`to_dict` output.
 
         Raises:
-            ValueError: if the postings do not add up to the stored lengths.
+            ValueError: if ``k1`` or ``b`` is out of range or not a finite
+                number, or the postings do not add up to the stored lengths.
         """
         index = cls(k1=float(data["k1"]), b=float(data["b"]))
         index.doc_lengths = [int(length) for length in data["doc_lengths"]]
+        if any(length < 0 for length in index.doc_lengths):
+            raise ValueError("a document length is negative")
         index._total_length = sum(index.doc_lengths)
         index.postings = {
             term: {int(doc_id): int(frequency) for doc_id, frequency in pairs}

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -46,8 +47,13 @@ class Chunk:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Chunk:
-        """Rebuild a chunk from :meth:`to_dict` output."""
-        return cls(
+        """Rebuild a chunk from :meth:`to_dict` output.
+
+        Raises:
+            ValueError: if the source is not a relative path inside the document
+                folder, the index is negative or the line range is impossible.
+        """
+        chunk = cls(
             id=str(data["id"]),
             source=str(data["source"]),
             index=int(data["index"]),
@@ -56,6 +62,26 @@ class Chunk:
             end_line=int(data["end_line"]),
             heading=str(data.get("heading", "")),
         )
+        if not is_safe_source(chunk.source):
+            raise ValueError(f"chunk source {chunk.source!r} is not a path inside the folder")
+        if chunk.index < 0:
+            raise ValueError(f"chunk index {chunk.index} is negative")
+        if not 1 <= chunk.start_line <= chunk.end_line:
+            raise ValueError(
+                f"chunk lines {chunk.start_line}-{chunk.end_line} are not a valid range"
+            )
+        return chunk
+
+
+def is_safe_source(source: str) -> bool:
+    """Whether ``source`` is a relative path that stays inside the document folder."""
+    parts = re.split(r"[\\/]", source)
+    return (
+        bool(source)
+        and not source.startswith(("/", "\\"))
+        and ".." not in parts
+        and "\x00" not in source
+    )
 
 
 def validate_chunk_settings(chunk_size: int, overlap: int) -> None:
@@ -185,23 +211,40 @@ def decode_document(data: bytes) -> tuple[str, bool]:
 
 
 def iter_files(
-    root: Path, extensions: tuple[str, ...] = SUPPORTED_EXTENSIONS
+    root: Path,
+    extensions: tuple[str, ...] = SUPPORTED_EXTENSIONS,
+    on_skip: Callable[[str, str], None] | None = None,
 ) -> Iterator[tuple[str, Path]]:
     """Yield ``(relative_posix_path, path)`` for each supported file under ``root``.
 
     Files are visited in sorted order so indexing is deterministic. Hidden
     files and directories (names starting with a dot) are skipped.
 
+    A symbolic link is only followed if it leads to a file inside ``root``.
+    A link that leads anywhere else is not yielded; ``on_skip`` is called with
+    its relative path and the reason instead.
+
     Raises:
         NotADirectoryError: if ``root`` is not an existing directory.
     """
     if not root.is_dir():
         raise NotADirectoryError(f"not a directory: {root}")
+    real_root = root.resolve()
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root)
         if any(part.startswith(".") for part in relative.parts):
             continue
-        if not path.is_file() or path.suffix.lower() not in extensions:
+        if path.suffix.lower() not in extensions:
+            continue
+        try:
+            if not path.is_file():
+                continue
+            inside = path.resolve().is_relative_to(real_root)
+        except (OSError, RuntimeError):  # for example a loop of links
+            inside = False
+        if not inside:
+            if on_skip is not None:
+                on_skip(relative.as_posix(), "it resolves to a file outside the document folder")
             continue
         yield relative.as_posix(), path
 

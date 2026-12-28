@@ -1,0 +1,8 @@
+{"question": "How long does a rollback take?", "sources": ["deployment.md"]}
+{"question": "When do releases go out?", "sources": ["deployment.md"]}
+{"question": "Where are the logs stored?", "sources": ["faq.txt"]}
+{"question": "What is the size limit for uploads?", "sources": ["faq.txt"]}
+{"question": "How do I rotate an API token?", "sources": ["faq.txt"]}
+{"question": "How many reviews does a pull request need?", "sources": ["onboarding.md"]}
+{"question": "How do I get production access?", "sources": ["onboarding.md"]}
+{"question": "Which environments exist and who gets access to staging?", "sources": ["deployment.md", "onboarding.md"]}

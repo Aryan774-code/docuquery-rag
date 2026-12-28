@@ -183,3 +183,82 @@ def test_later_chunks_of_a_section_are_found_by_its_heading(tmp_path: Path):
     index = build_index(tmp_path / "docs", chunk_size=30, overlap=0)
     assert len(index.chunks) > 2
     assert len(index.search("rollback", top_k=10)) == len(index.chunks)
+
+
+# --- values in a loaded index are checked -----------------------------------------
+
+
+def _edited(index: DocIndex, edit) -> dict:
+    data = json.loads(json.dumps(index.to_dict()))
+    edit(data)
+    return data
+
+
+def _set(path: list, value):
+    def edit(data: dict) -> None:
+        target = data
+        for key in path[:-1]:
+            target = target[key]
+        target[path[-1]] = value
+
+    return edit
+
+
+def _rename_source(name: str):
+    def edit(data: dict) -> None:
+        old = data["chunks"][0]["source"]
+        for chunk in data["chunks"]:
+            if chunk["source"] == old:
+                chunk["source"] = name
+        data["sources"] = [name if source == old else source for source in data["sources"]]
+        data["files"][name] = data["files"].pop(old)
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        _set(["bm25", "k1"], float("nan")),
+        _set(["bm25", "k1"], float("inf")),
+        _set(["bm25", "k1"], -1),
+        _set(["bm25", "b"], float("nan")),
+        _set(["bm25", "b"], 2),
+        _set(["chunks", 0, "source"], "../../etc/passwd"),
+        _rename_source("../../etc/passwd"),
+        _rename_source("/etc/passwd"),
+        _rename_source("docs\\..\\..\\secret.md"),
+        _rename_source(""),
+        _set(["chunks", 0, "source"], "unknown.md"),
+        _set(["chunks", 0, "start_line"], -5),
+        _set(["chunks", 0, "start_line"], 0),
+        _set(["chunks", 0, "end_line"], 0),
+        _set(["chunks", 0, "index"], -1),
+        _set(["chunk_size"], 0),
+        _set(["overlap"], 10**6),
+        _set(["sources"], ["missing.md"]),
+        _set(["bm25", "doc_lengths", 0], -3),
+    ],
+)
+def test_bad_values_in_an_index_file_are_rejected(index: DocIndex, tmp_path: Path, edit):
+    data = _edited(index, edit)
+    with pytest.raises(IndexFormatError):
+        DocIndex.from_dict(data)
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps(data), encoding="utf-8")  # NaN and Infinity as Python writes them
+    with pytest.raises(IndexFormatError):
+        DocIndex.load(path)
+
+
+def test_an_unedited_index_still_loads(index: DocIndex):
+    assert DocIndex.from_dict(_edited(index, lambda data: None)).to_dict() == index.to_dict()
+
+
+def test_bm25_rejects_non_finite_parameters():
+    from docuquery.bm25 import BM25Index
+
+    for k1 in (float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            BM25Index(k1=k1)
+    with pytest.raises(ValueError):
+        BM25Index(b=float("nan"))
