@@ -9,12 +9,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from docuquery.structure import MARKDOWN_EXTENSIONS, Section, parse_with_fences
+from docuquery.structure import MARKDOWN_EXTENSIONS, Section, parse_with_code
 
 DEFAULT_CHUNK_SIZE = 120
 DEFAULT_OVERLAP = 30
 SUPPORTED_EXTENSIONS: tuple[str, ...] = (".txt", ".md")
-_FENCE_MARKER_RE = re.compile(r"(?:`{3,}|~{3,})?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,9 +24,12 @@ class Chunk:
     cited as ``source:start_line-end_line``. ``heading`` is the path of Markdown
     headings the chunk sits under, such as ``Guide > Rollback``, or an empty
     string. It is context for retrieval and display, not part of ``text``.
-    ``open_fence`` is the marker (such as three backticks) of the fenced code
-    block the chunk starts inside, or an empty string if it starts in prose or
-    on the line that opens a block.
+    ``code_lines`` lists the lines of ``text`` that are fenced code or YAML
+    front matter, as ``(first, last)`` ranges counted from 0 at the chunk's own
+    first line, both ends included. It comes from the whole document, so it is
+    right even when the chunk starts or ends in the middle of a code block.
+    :func:`chunk_text` always fills it in; ``None`` means "not known", for a
+    chunk that was put together by hand.
     """
 
     id: str
@@ -37,7 +39,7 @@ class Chunk:
     start_line: int
     end_line: int
     heading: str = ""
-    open_fence: str = ""
+    code_lines: tuple[tuple[int, int], ...] | None = None
 
     @property
     def citation(self) -> str:
@@ -48,7 +50,10 @@ class Chunk:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the chunk to a JSON-compatible dict."""
-        return asdict(self)
+        data = asdict(self)
+        if self.code_lines is not None:
+            data["code_lines"] = [list(span) for span in self.code_lines]
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Chunk:
@@ -57,8 +62,16 @@ class Chunk:
         Raises:
             ValueError: if the source is not a relative path inside the document
                 folder, the index is negative, the line range is impossible or
-                ``open_fence`` is not a fence marker.
+                ``code_lines`` are not ascending ranges inside the chunk.
         """
+        spans = data.get("code_lines")
+        if spans is not None and not (isinstance(spans, list) and all(
+            isinstance(span, list)
+            and len(span) == 2
+            and all(type(number) is int for number in span)
+            for span in spans
+        )):
+            raise ValueError("chunk code_lines must be a list of [first, last] line numbers")
         chunk = cls(
             id=str(data["id"]),
             source=str(data["source"]),
@@ -67,10 +80,8 @@ class Chunk:
             start_line=int(data["start_line"]),
             end_line=int(data["end_line"]),
             heading=str(data.get("heading", "")),
-            open_fence=str(data.get("open_fence", "")),
+            code_lines=None if spans is None else tuple((span[0], span[1]) for span in spans),
         )
-        if not _FENCE_MARKER_RE.fullmatch(chunk.open_fence):
-            raise ValueError(f"chunk open_fence {chunk.open_fence!r} is not a fence marker")
         if not is_safe_source(chunk.source):
             raise ValueError(f"chunk source {chunk.source!r} is not a path inside the folder")
         if chunk.index < 0:
@@ -79,7 +90,25 @@ class Chunk:
             raise ValueError(
                 f"chunk lines {chunk.start_line}-{chunk.end_line} are not a valid range"
             )
+        previous = -1
+        for first, last in chunk.code_lines or ():
+            if not previous < first <= last <= chunk.end_line - chunk.start_line:
+                raise ValueError(f"chunk code_lines {first}-{last} are not inside the chunk")
+            previous = last
         return chunk
+
+
+def _line_spans(numbers: set[int], first: int, last: int) -> tuple[tuple[int, int], ...]:
+    """Return the members of ``numbers`` within ``[first, last]`` as ranges relative to ``first``."""
+    spans: list[tuple[int, int]] = []
+    for number in range(first, last + 1):
+        if number not in numbers:
+            continue
+        if spans and spans[-1][1] == number - first - 1:
+            spans[-1] = (spans[-1][0], number - first)
+        else:
+            spans.append((number - first, number - first))
+    return tuple(spans)
 
 
 def is_safe_source(source: str) -> bool:
@@ -184,7 +213,7 @@ def chunk_text(
             ``[0, chunk_size)``.
     """
     validate_chunk_settings(chunk_size, overlap)
-    words, sections, fences = parse_with_fences(
+    words, sections, code = parse_with_code(
         text, markdown=source.lower().endswith(MARKDOWN_EXTENSIONS)
     )
     chunks: list[Chunk] = []
@@ -192,9 +221,6 @@ def chunk_text(
         for start, end in _windows(section, chunk_size, overlap):
             first, last = words[start], words[end - 1]
             index = len(chunks)
-            # A chunk that starts in the middle of a line is past that line's fence.
-            mid_line = start > 0 and words[start - 1].line == first.line
-            open_fence = fences.get(first.line - 1, ("", ""))[1 if mid_line else 0]
             chunks.append(
                 Chunk(
                     id=f"{source}#{index}",
@@ -204,7 +230,7 @@ def chunk_text(
                     start_line=first.line,
                     end_line=last.line,
                     heading=section.heading,
-                    open_fence=open_fence,
+                    code_lines=_line_spans(code, first.line - 1, last.line - 1),
                 )
             )
     return chunks

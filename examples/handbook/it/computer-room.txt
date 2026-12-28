@@ -1,0 +1,18 @@
+Computer room (sample data)
+
+The computer room on the ground floor has twelve desktop machines.
+
+Book a machine at reception or on the sheet by the door. A session lasts one
+hour and can be extended if nobody is waiting. Each member can book at most
+two sessions per day.
+
+Nothing you store on the machines is kept: they are wiped every time they
+restart. Save your work to a memory stick or send it to yourself by email.
+
+Headphones can be borrowed at reception in exchange for your membership card.
+
+If you need a program that is not installed, fill in the software request form.
+Requests are looked at on the last Friday of the month.
+
+Eating and drinking are not allowed in the computer room. A volunteer is there
+on Tuesday and Thursday afternoons to help beginners.

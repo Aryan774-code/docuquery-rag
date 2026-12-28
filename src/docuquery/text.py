@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from collections.abc import Iterable
+
 from docuquery.structure import FENCE_RE, ends_sentence
 
 _WORD_RE = re.compile(r"[^\W_]+")
@@ -114,15 +116,13 @@ def tokenize(text: str, *, keep_stopwords: bool = False) -> list[str]:
     return tokens
 
 
-def _fence_states(lines: list[str], open_fence: str = "") -> list[bool]:
+def _fence_states(lines: list[str]) -> list[bool]:
     """Return, for each line, whether it is a code fence or inside one.
 
-    ``open_fence`` is the marker (such as three backticks) of a block that
-    began before the first line. Nothing is guessed: with an empty
-    ``open_fence`` the first fence line opens a block.
+    The lines are read as a whole document: the first fence line opens a block.
     """
     states: list[bool] = []
-    fence = open_fence
+    fence = ""
     for line in lines:
         marker = FENCE_RE.match(line)
         if fence:
@@ -137,7 +137,12 @@ def _fence_states(lines: list[str], open_fence: str = "") -> list[bool]:
     return states
 
 
-def split_sentences(text: str, *, code_fences: bool = True, open_fence: str = "") -> list[str]:
+def split_sentences(
+    text: str,
+    *,
+    code_fences: bool = True,
+    code_lines: Iterable[tuple[int, int]] | None = None,
+) -> list[str]:
     """Split ``text`` into cleaned sentences.
 
     Breaks at the end of a sentence, at blank lines, at Markdown list items and
@@ -147,13 +152,24 @@ def split_sentences(text: str, *, code_fences: bool = True, open_fence: str = ""
     horizontal rules are dropped and whitespace is collapsed.
 
     With ``code_fences`` true, fenced code blocks are left out entirely: a line
-    of code is not a sentence. Pass false for plain text sources. When ``text``
-    is a piece cut out of a longer document and begins inside a fenced block,
-    pass that block's fence marker as ``open_fence``
-    (:attr:`docuquery.chunking.Chunk.open_fence` holds it for a chunk).
+    of code is not a sentence. Pass false for plain text sources.
+
+    A piece cut out of a longer document may start or end in the middle of a
+    code block, which cannot be seen from the piece alone. For such text pass
+    ``code_lines``: the ``(first, last)`` ranges of its lines, counted from 0,
+    that are code (:attr:`docuquery.chunking.Chunk.code_lines` holds them for a
+    chunk). The fences in the text are then not looked at.
     """
     lines = text.split("\n")
-    in_code = _fence_states(lines, open_fence) if code_fences else [False] * len(lines)
+    if code_lines is not None and code_fences:
+        in_code = [False] * len(lines)
+        for first, last in code_lines:
+            for number in range(max(first, 0), min(last, len(lines) - 1) + 1):
+                in_code[number] = True
+    elif code_fences:
+        in_code = _fence_states(lines)
+    else:
+        in_code = [False] * len(lines)
     sentences: list[str] = []
     current: list[str] = []
 

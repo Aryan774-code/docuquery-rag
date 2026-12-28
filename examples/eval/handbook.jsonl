@@ -1,0 +1,73 @@
+{"question": "How many items can I borrow from the library at a time?", "sources": ["library.md"], "kind": "direct"}
+{"question": "What is the water temperature of the main pool?", "sources": ["pool.md"], "kind": "direct"}
+{"question": "How much does a full allotment plot cost per year?", "sources": ["garden/allotments.md"], "kind": "direct"}
+{"question": "How often should I turn the compost heap?", "sources": ["garden/composting.txt"], "kind": "direct"}
+{"question": "How often do I feed the sourdough starter?", "sources": ["kitchen/bread.md"], "kind": "direct"}
+{"question": "Which chopping board is for raw meat?", "sources": ["kitchen/food-safety.txt"], "kind": "direct"}
+{"question": "When does the bicycle workshop run?", "sources": ["bike-workshop.md"], "kind": "direct"}
+{"question": "Where is the defibrillator?", "sources": ["first-aid.md"], "kind": "direct"}
+{"question": "How much does a colour page cost to print?", "sources": ["it/wifi.md"], "kind": "direct"}
+{"question": "How long does a session in the computer room last?", "sources": ["it/computer-room.txt"], "kind": "direct"}
+{"question": "How many people does the main hall hold?", "sources": ["room-booking.md"], "kind": "direct"}
+{"question": "When is the volunteer induction evening?", "sources": ["volunteering.md"], "kind": "direct"}
+{"question": "What does a family membership cost?", "sources": ["membership.md"], "kind": "direct"}
+{"question": "What time does the film start on film night?", "sources": ["events/film-night.txt"], "kind": "direct"}
+{"question": "How much does a market stall cost per day?", "sources": ["events/market.md"], "kind": "direct"}
+{"question": "How many pairs of binoculars can the bird group lend?", "sources": ["birdwatching.txt"], "kind": "direct"}
+{"question": "Is there an audition for the choir?", "sources": ["choir.md"], "kind": "direct"}
+{"question": "When is the fire alarm tested?", "sources": ["safety/fire.md"], "kind": "direct"}
+{"question": "How long are lost clothes and umbrellas kept?", "sources": ["lost-property.txt"], "kind": "direct"}
+{"question": "Which rooms have a hearing loop?", "sources": ["accessibility.md"], "kind": "direct"}
+{"question": "What happens if I bring a book back late?", "sources": ["library.md"], "kind": "paraphrase"}
+{"question": "Can my six-year-old swim alone?", "sources": ["pool.md"], "kind": "paraphrase"}
+{"question": "Am I allowed to spray weedkiller on my vegetables?", "sources": ["garden/allotments.md"], "kind": "paraphrase"}
+{"question": "Why does my heap stink?", "sources": ["garden/composting.txt"], "kind": "paraphrase"}
+{"question": "How do I know my leaven is active enough to bake with?", "sources": ["kitchen/bread.md"], "kind": "paraphrase"}
+{"question": "How cold should the refrigerator be?", "sources": ["kitchen/food-safety.txt"], "kind": "paraphrase"}
+{"question": "My bike has a flat, who can fix it?", "sources": ["bike-workshop.md"], "kind": "paraphrase"}
+{"question": "What should I do if somebody scalds their arm?", "sources": ["first-aid.md"], "kind": "paraphrase"}
+{"question": "The internet stopped working on my laptop", "sources": ["it/wifi.md"], "kind": "paraphrase"}
+{"question": "Will my documents still be on the desktop tomorrow?", "sources": ["it/computer-room.txt"], "kind": "paraphrase"}
+{"question": "How late can a party go on in a hired room?", "sources": ["room-booking.md"], "kind": "paraphrase"}
+{"question": "Do I get my bus ticket refunded when I help out?", "sources": ["volunteering.md"], "kind": "paraphrase"}
+{"question": "Is it cheaper for pensioners to join?", "sources": ["membership.md"], "kind": "paraphrase"}
+{"question": "Can I reserve a seat for the movie?", "sources": ["events/film-night.txt"], "kind": "paraphrase"}
+{"question": "When do sellers have to move their vehicles?", "sources": ["events/market.md"], "kind": "paraphrase"}
+{"question": "What should I wear to go and look at birds?", "sources": ["birdwatching.txt"], "kind": "paraphrase"}
+{"question": "Do I have to be able to read notes to sing along?", "sources": ["choir.md"], "kind": "paraphrase"}
+{"question": "Where do we gather after evacuating?", "sources": ["safety/fire.md"], "kind": "paraphrase"}
+{"question": "I left my phone somewhere in the building", "sources": ["lost-property.txt"], "kind": "paraphrase"}
+{"question": "Can I bring my guide dog into the café?", "sources": ["accessibility.md"], "kind": "paraphrase"}
+{"question": "How much is a ticket for members?", "sources": ["events/film-night.txt"], "kind": "shared"}
+{"question": "What is the price per hour for the studio?", "sources": ["room-booking.md"], "kind": "shared"}
+{"question": "What temperature should the oven be?", "sources": ["kitchen/bread.md"], "kind": "shared"}
+{"question": "How many degrees is the freezer?", "sources": ["kitchen/food-safety.txt"], "kind": "shared"}
+{"question": "What happens on the first Monday of each month?", "sources": ["library.md"], "kind": "shared"}
+{"question": "What is on Tuesday mornings?", "sources": ["accessibility.md"], "kind": "shared"}
+{"question": "Who helps beginners on Thursday afternoons?", "sources": ["it/computer-room.txt"], "kind": "shared"}
+{"question": "Which tools can be borrowed from the green shed?", "sources": ["garden/allotments.md"], "kind": "shared"}
+{"question": "How much is the deposit and when do I get it back?", "sources": ["room-booking.md"], "kind": "shared"}
+{"question": "What is not allowed near the pool?", "sources": ["pool.md"], "kind": "shared"}
+{"question": "What do I pay per term?", "sources": ["choir.md"], "kind": "shared"}
+{"question": "What do visitors need to connect to the network?", "sources": ["it/wifi.md"], "kind": "shared"}
+{"question": "What goes in the red folder at reception?", "sources": ["volunteering.md"], "kind": "shared"}
+{"question": "Where does the water for the plots come from?", "sources": ["garden/allotments.md"], "kind": "shared"}
+{"question": "What are the opening times at the weekend?", "sources": ["pool.md"], "kind": "shared"}
+{"question": "What is kept in the safe?", "sources": ["lost-property.txt"], "kind": "shared"}
+{"question": "What are the rules about allergens?", "sources": ["kitchen/food-safety.txt", "events/market.md"], "kind": "multi"}
+{"question": "What happens on Fridays?", "sources": ["events/film-night.txt", "it/computer-room.txt", "lost-property.txt"], "kind": "multi"}
+{"question": "What are the rules for dogs?", "sources": ["birdwatching.txt", "accessibility.md"], "kind": "multi"}
+{"question": "How warm are the pool and the fridge?", "sources": ["pool.md", "kitchen/food-safety.txt"], "kind": "multi"}
+{"question": "Where do the choir and the film club meet?", "sources": ["choir.md", "events/film-night.txt"], "kind": "multi"}
+{"question": "Who has to take their rubbish away?", "sources": ["events/market.md", "room-booking.md"], "kind": "multi"}
+{"question": "What is the capital of France?", "sources": [], "kind": "none"}
+{"question": "How do I reset my email password?", "sources": [], "kind": "none"}
+{"question": "Does the centre have a tennis court?", "sources": [], "kind": "none"}
+{"question": "What time does the café open?", "sources": [], "kind": "none"}
+{"question": "How much does a yoga class cost?", "sources": [], "kind": "none"}
+{"question": "Who is the mayor of Fernhill?", "sources": [], "kind": "none"}
+{"question": "Can I park my caravan overnight?", "sources": [], "kind": "none"}
+{"question": "Which cryptocurrency exchanges accept deposits?", "sources": [], "kind": "none"}
+{"question": "What is the boiling point of nitrogen?", "sources": [], "kind": "none"}
+{"question": "Is the sauna mixed?", "sources": [], "kind": "none"}
+{"question": "Quantum chromodynamics lecture schedule", "sources": [], "kind": "none"}

@@ -84,7 +84,7 @@ def test_split_sentences_handles_a_chunk_that_starts_or_ends_inside_a_fence():
     starts_inside = (
         "tail of code from above\n```\nProse in between.\n```sh\nls -la /srv/data now\n"
     )
-    assert split_sentences(starts_inside, open_fence="```") == ["Prose in between."]
+    assert split_sentences(starts_inside, code_lines=[(0, 1), (3, 5)]) == ["Prose in between."]
 
 
 def test_split_sentences_can_treat_fences_as_plain_text():

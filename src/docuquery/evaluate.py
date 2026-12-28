@@ -5,6 +5,9 @@ The file is JSON Lines: one object per line with a ``question`` and the list of
 
     {"question": "How long does a rollback take?", "sources": ["deployment.md"]}
 
+A line may also carry a ``kind``, any label such as ``"paraphrase"``; the
+scores are then reported for each kind as well.
+
 An empty list marks a question that the documents do not answer. Such a
 question counts as handled correctly when nothing is retrieved for it, and it
 is left out of recall and MRR.
@@ -30,12 +33,14 @@ class EvalFormatError(ValueError):
 class EvalCase:
     """One question and the source files expected among its results.
 
-    ``expected`` is empty for a question the documents do not answer.
+    ``expected`` is empty for a question the documents do not answer. ``kind``
+    is an optional label that groups questions in the report.
     """
 
     question: str
     expected: tuple[str, ...]
     line: int
+    kind: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,8 +72,10 @@ class EvalResult:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the result to a JSON-compatible dict."""
+        kind = {"kind": self.case.kind} if self.case.kind else {}
         return {
             "question": self.case.question,
+            **kind,
             "expected": list(self.case.expected),
             "retrieved": list(self.retrieved),
             "first_rank": self.first_rank,
@@ -132,15 +139,27 @@ class EvalReport:
             return 0.0
         return sum(result.reciprocal_rank for result in answerable) / len(answerable)
 
-    def to_dict(self) -> dict[str, Any]:
-        """Serialise the report to a JSON-compatible dict.
+    def by_kind(self) -> dict[str, EvalReport]:
+        """One report per ``kind``, in order of first appearance.
+
+        Empty when no question has a kind. Questions without one are then
+        grouped under an empty string.
+        """
+        groups: dict[str, list[EvalResult]] = {}
+        for result in self.results:
+            groups.setdefault(result.case.kind, []).append(result)
+        if set(groups) == {""}:
+            return {}
+        return {kind: EvalReport(self.top_k, tuple(items)) for kind, items in groups.items()}
+
+    def summary(self) -> dict[str, Any]:
+        """The counts and means of this report, without the per-question results.
 
         ``recall_at_k``, ``recall_at`` and ``mrr`` are ``None`` when no
         question has an answer.
         """
         scored = bool(self.answerable)
         return {
-            "top_k": self.top_k,
             "questions": len(self.results),
             "answerable": len(self.answerable),
             "recall_at_k": round(self.recall, 4) if scored else None,
@@ -151,6 +170,15 @@ class EvalReport:
             ),
             "mrr": round(self.mrr, 4) if scored else None,
             "no_answer": {"questions": self.no_answer, "correct": self.no_answer_correct},
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialise the report to a JSON-compatible dict."""
+        kinds = {kind: report.summary() for kind, report in self.by_kind().items()}
+        return {
+            "top_k": self.top_k,
+            **self.summary(),
+            **({"by_kind": kinds} if kinds else {}),
             "results": [result.to_dict() for result in self.results],
         }
 
@@ -191,7 +219,10 @@ def load_cases(path: Path) -> list[EvalCase]:
                 "'sources' must be a list of file paths (an empty list for a question "
                 "without an answer)",
             )
-        cases.append(EvalCase(question, tuple(dict.fromkeys(sources)), number))
+        kind = item.get("kind", "")
+        if not isinstance(kind, str):
+            raise fail(number, "'kind' must be a string")
+        cases.append(EvalCase(question, tuple(dict.fromkeys(sources)), number, kind.strip()))
     if not cases:
         raise EvalFormatError(f"{path.as_posix()}: no questions found")
     return cases

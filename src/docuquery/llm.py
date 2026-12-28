@@ -111,7 +111,9 @@ class ExtractiveClient:
         for context in contexts:
             markdown = context.chunk.source.lower().endswith(MARKDOWN_EXTENSIONS)
             sentences = split_sentences(
-                context.chunk.text, code_fences=markdown, open_fence=context.chunk.open_fence
+                context.chunk.text,
+                code_fences=markdown,
+                code_lines=context.chunk.code_lines,
             )
             for position, sentence in enumerate(sentences):
                 if len(sentence.split()) < self.min_words or sentence.endswith("?"):

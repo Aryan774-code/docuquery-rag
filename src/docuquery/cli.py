@@ -311,6 +311,19 @@ def format_eval(report: EvalReport) -> str:
             "no-answer questions with nothing retrieved: "
             f"{report.no_answer_correct} of {report.no_answer}"
         )
+    kinds = report.by_kind()
+    if kinds:
+        width = max(len("kind"), *(len(_line(kind)) for kind in kinds))
+        columns = [f"recall@{cutoff}" for cutoff in report.cutoffs] + ["  MRR"]
+        lines.extend(["", f"{'kind':<{width}}  questions  " + "  ".join(columns)])
+        for kind, part in kinds.items():
+            if part.answerable:
+                values = [f"{part.recall_at(cutoff):.3f}" for cutoff in report.cutoffs]
+                values.append(f"{part.mrr:.3f}")
+            else:
+                values = ["-"] * len(columns)
+            cells = "  ".join(f"{value:>{len(name)}}" for name, value in zip(columns, values))
+            lines.append(f"{_line(kind):<{width}}  {len(part.results):>9}  {cells}")
     return "\n".join(lines)
 
 
