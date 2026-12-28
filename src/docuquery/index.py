@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,11 +16,15 @@ from docuquery.chunking import (
     DEFAULT_OVERLAP,
     Chunk,
     chunk_text,
-    iter_documents,
+    decode_document,
+    iter_files,
+    validate_chunk_settings,
 )
 from docuquery.text import tokenize
 
-FORMAT_VERSION = 1
+# Raise this whenever the file layout, the chunker or the tokenizer changes:
+# incremental updates reuse stored chunks and terms only within one version.
+FORMAT_VERSION = 2
 DEFAULT_INDEX_PATH = Path(".docuquery") / "index.json"
 
 
@@ -34,10 +40,41 @@ class RetrievedChunk:
     score: float
     rank: int
 
+    def to_dict(self) -> dict[str, Any]:
+        """Serialise the hit to a JSON-compatible dict, with the score rounded."""
+        return {
+            "rank": self.rank,
+            "score": round(self.score, 4),
+            "citation": self.chunk.citation,
+            "chunk_id": self.chunk.id,
+            "source": self.chunk.source,
+            "start_line": self.chunk.start_line,
+            "end_line": self.chunk.end_line,
+            "heading": self.chunk.heading,
+            "text": self.chunk.text,
+        }
+
+
+def chunk_terms(chunk: Chunk) -> list[str]:
+    """Return the index terms of ``chunk``, including its heading context.
+
+    Heading terms that the text does not contain are added once each. A chunk
+    from the middle of a section can then be found by the section's title,
+    while a chunk that already shows its heading is not counted twice.
+    """
+    terms = tokenize(chunk.text)
+    present = set(terms)
+    context = dict.fromkeys(tokenize(chunk.heading))
+    return terms + [term for term in context if term not in present]
+
 
 @dataclass
 class DocIndex:
-    """Chunks of a document folder together with their BM25 index."""
+    """Chunks of a document folder together with their BM25 index.
+
+    ``sources`` lists the files that produced chunks. ``files`` maps every file
+    that was read, including empty ones, to the SHA-256 of its bytes.
+    """
 
     chunks: list[Chunk]
     bm25: BM25Index
@@ -46,6 +83,7 @@ class DocIndex:
     overlap: int = DEFAULT_OVERLAP
     built_at: str = ""
     sources: list[str] = field(default_factory=list)
+    files: dict[str, str] = field(default_factory=dict)
 
     def search(self, query: str, top_k: int = 4) -> list[RetrievedChunk]:
         """Return the ``top_k`` chunks that best match ``query``, best first."""
@@ -64,6 +102,7 @@ class DocIndex:
             "overlap": self.overlap,
             "built_at": self.built_at,
             "sources": self.sources,
+            "files": self.files,
             "chunks": [chunk.to_dict() for chunk in self.chunks],
             "bm25": self.bm25.to_dict(),
         }
@@ -75,31 +114,49 @@ class DocIndex:
         Raises:
             IndexFormatError: if the data is not a supported index.
         """
-        if not isinstance(data, dict) or data.get("format_version") != FORMAT_VERSION:
+        if not isinstance(data, dict) or "format_version" not in data:
+            raise IndexFormatError("not a docuquery index (no format_version)")
+        if data["format_version"] != FORMAT_VERSION:
             raise IndexFormatError(
-                f"unsupported index format (expected format_version {FORMAT_VERSION})"
+                f"unsupported index format {data['format_version']!r} "
+                f"(this version of docuquery uses format {FORMAT_VERSION})"
             )
         try:
-            chunks = [Chunk.from_dict(item) for item in data["chunks"]]
-            bm25 = BM25Index.from_dict(data["bm25"])
-        except (KeyError, TypeError, ValueError) as exc:
+            index = cls(
+                chunks=[Chunk.from_dict(item) for item in data["chunks"]],
+                bm25=BM25Index.from_dict(data["bm25"]),
+                root=str(data.get("root", "")),
+                chunk_size=int(data["chunk_size"]),
+                overlap=int(data["overlap"]),
+                built_at=str(data.get("built_at", "")),
+                sources=[str(source) for source in data["sources"]],
+                files={str(name): str(digest) for name, digest in data["files"].items()},
+            )
+        except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as exc:
             raise IndexFormatError(f"index file is malformed: {exc!r}") from exc
-        if len(bm25) != len(chunks):
+        if len(index.bm25) != len(index.chunks):
             raise IndexFormatError("index file is inconsistent: chunk and posting counts differ")
-        return cls(
-            chunks=chunks,
-            bm25=bm25,
-            root=str(data.get("root", "")),
-            chunk_size=int(data.get("chunk_size", DEFAULT_CHUNK_SIZE)),
-            overlap=int(data.get("overlap", DEFAULT_OVERLAP)),
-            built_at=str(data.get("built_at", "")),
-            sources=[str(source) for source in data.get("sources", [])],
-        )
+        return index
 
     def save(self, path: Path) -> None:
-        """Write the index to ``path`` as JSON, creating parent directories."""
+        """Write the index to ``path`` as JSON, creating parent directories.
+
+        The file is written next to ``path`` and then moved into place, so an
+        interrupted run does not leave a half-written index behind.
+        """
+        data = self.to_dict()
+        try:
+            payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError:  # a file name that is not valid Unicode
+            payload = json.dumps(data).encode("ascii")
+        path = path.resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.to_dict(), ensure_ascii=False), encoding="utf-8")
+        temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        try:
+            temporary.write_bytes(payload)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     @classmethod
     def load(cls, path: Path) -> DocIndex:
@@ -111,9 +168,83 @@ class DocIndex:
         """
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             raise IndexFormatError(f"index file is not valid JSON: {exc}") from exc
         return cls.from_dict(data)
+
+
+@dataclass(frozen=True, slots=True)
+class IndexUpdate:
+    """A freshly built index and how the files compare with the previous one.
+
+    ``reused`` tells whether stored chunks could be reused at all; without a
+    compatible previous index every file is listed in ``added``. ``undecodable``
+    lists files that are not valid UTF-8 and were indexed with replacements.
+    """
+
+    index: DocIndex
+    reused: bool
+    added: list[str] = field(default_factory=list)
+    changed: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    unchanged: list[str] = field(default_factory=list)
+    undecodable: list[str] = field(default_factory=list)
+
+
+def update_index(
+    root: Path,
+    previous: DocIndex | None = None,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    overlap: int = DEFAULT_OVERLAP,
+) -> IndexUpdate:
+    """Index ``root``, reusing chunks of ``previous`` for files that did not change.
+
+    A file counts as unchanged only if the SHA-256 of its bytes is the same, so
+    every file is still read. ``previous`` is ignored if it was built with other
+    chunk settings. It is not modified. The result is identical to a full build.
+    """
+    validate_chunk_settings(chunk_size, overlap)
+    if previous is not None and (previous.chunk_size, previous.overlap) != (chunk_size, overlap):
+        previous = None
+
+    stored: dict[str, list[tuple[Chunk, dict[str, int]]]] = {}
+    old_files: dict[str, str] = {}
+    if previous is not None:
+        old_files = previous.files
+        for chunk, counts in zip(previous.chunks, previous.bm25.term_counts()):
+            stored.setdefault(chunk.source, []).append((chunk, counts))
+
+    index = DocIndex(
+        chunks=[],
+        bm25=BM25Index(),
+        root=str(root),
+        chunk_size=chunk_size,
+        overlap=overlap,
+        built_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    )
+    update = IndexUpdate(index=index, reused=previous is not None)
+    for source, path in iter_files(root):
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        index.files[source] = digest
+        text, is_valid = decode_document(data)
+        if not is_valid:
+            update.undecodable.append(source)
+
+        if old_files.get(source) == digest:
+            update.unchanged.append(source)
+            for chunk, counts in stored.get(source, []):
+                index.chunks.append(chunk)
+                index.bm25.add_counts(counts)
+        else:
+            (update.changed if source in old_files else update.added).append(source)
+            for chunk in chunk_text(text, source, chunk_size=chunk_size, overlap=overlap):
+                index.chunks.append(chunk)
+                index.bm25.add(chunk_terms(chunk))
+        if index.chunks and index.chunks[-1].source == source:
+            index.sources.append(source)
+    update.removed.extend(source for source in old_files if source not in index.files)
+    return update
 
 
 def build_index(
@@ -122,23 +253,4 @@ def build_index(
     overlap: int = DEFAULT_OVERLAP,
 ) -> DocIndex:
     """Chunk every supported file under ``root`` and index the chunks with BM25."""
-    chunks: list[Chunk] = []
-    sources: list[str] = []
-    bm25 = BM25Index()
-    for source, text in iter_documents(root):
-        file_chunks = chunk_text(text, source, chunk_size=chunk_size, overlap=overlap)
-        if not file_chunks:
-            continue
-        sources.append(source)
-        for chunk in file_chunks:
-            bm25.add(tokenize(chunk.text))
-            chunks.append(chunk)
-    return DocIndex(
-        chunks=chunks,
-        bm25=bm25,
-        root=str(root),
-        chunk_size=chunk_size,
-        overlap=overlap,
-        built_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        sources=sources,
-    )
+    return update_index(root, chunk_size=chunk_size, overlap=overlap).index

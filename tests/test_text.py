@@ -57,3 +57,37 @@ def test_split_sentences_joins_wrapped_lines():
 
 def test_split_sentences_empty_input():
     assert split_sentences("  \n\n ") == []
+
+
+def test_tokenize_matches_composed_and_decomposed_letters():
+    assert tokenize("cafe\u0301") == tokenize("caf\u00e9") == ["caf\u00e9"]
+
+
+def test_tokenize_keeps_combining_vowel_signs_inside_words():
+    assert tokenize("हिन्दी की किताब") == ["हिन्दी", "की", "किताब"]
+
+
+def test_tokenize_ignores_emoji_variation_selectors():
+    assert tokenize("done \u2714\ufe0f 5\ufe0f\u20e3") == ["done", "5"]
+
+
+def test_split_sentences_keeps_leading_numbers_signs_and_emphasis():
+    text = "3.5 litres are needed.\n\n-5 degrees is cold.\n\n**Never** open it."
+    assert split_sentences(text) == [
+        "3.5 litres are needed.",
+        "-5 degrees is cold.",
+        "**Never** open it.",
+    ]
+
+
+def test_split_sentences_separates_headings_from_text_without_blank_lines():
+    text = "Some text without a stop\n## Rollback\nA rollback takes four minutes."
+    assert split_sentences(text) == [
+        "Some text without a stop",
+        "Rollback",
+        "A rollback takes four minutes.",
+    ]
+
+
+def test_split_sentences_drops_heading_underlines():
+    assert split_sentences("A title\n=======\nBody text.") == ["A title", "Body text."]

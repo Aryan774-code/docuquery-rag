@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 
@@ -48,14 +48,25 @@ class BM25Index:
 
     def add(self, tokens: Iterable[str]) -> int:
         """Add one tokenised document and return its integer id."""
+        return self.add_counts(Counter(tokens))
+
+    def add_counts(self, counts: Mapping[str, int]) -> int:
+        """Add one document given as term frequencies and return its integer id."""
         doc_id = len(self.doc_lengths)
-        counts = Counter(tokens)
         length = sum(counts.values())
         self.doc_lengths.append(length)
         self._total_length += length
         for term, frequency in counts.items():
             self.postings.setdefault(term, {})[doc_id] = frequency
         return doc_id
+
+    def term_counts(self) -> list[dict[str, int]]:
+        """Return the term frequencies of every document, in id order."""
+        counts: list[dict[str, int]] = [{} for _ in self.doc_lengths]
+        for term, postings in self.postings.items():
+            for doc_id, frequency in postings.items():
+                counts[doc_id][term] = frequency
+        return counts
 
     def idf(self, term: str) -> float:
         """Inverse document frequency of ``term`` (0.0 if it is not indexed)."""
@@ -108,7 +119,11 @@ class BM25Index:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BM25Index:
-        """Rebuild an index from :meth:`to_dict` output."""
+        """Rebuild an index from :meth:`to_dict` output.
+
+        Raises:
+            ValueError: if the postings do not add up to the stored lengths.
+        """
         index = cls(k1=float(data["k1"]), b=float(data["b"]))
         index.doc_lengths = [int(length) for length in data["doc_lengths"]]
         index._total_length = sum(index.doc_lengths)
@@ -116,4 +131,12 @@ class BM25Index:
             term: {int(doc_id): int(frequency) for doc_id, frequency in pairs}
             for term, pairs in data["postings"].items()
         }
+        lengths = [0] * len(index.doc_lengths)
+        for postings in index.postings.values():
+            for doc_id, frequency in postings.items():
+                if not 0 <= doc_id < len(lengths) or frequency <= 0:
+                    raise ValueError(f"invalid posting for document {doc_id}")
+                lengths[doc_id] += frequency
+        if lengths != index.doc_lengths:
+            raise ValueError("document lengths do not match the postings")
         return index

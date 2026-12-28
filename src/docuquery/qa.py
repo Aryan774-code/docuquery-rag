@@ -26,16 +26,7 @@ class Answer:
             "question": self.question,
             "answer": self.text,
             "client": self.client,
-            "sources": [
-                {
-                    "rank": source.rank,
-                    "score": round(source.score, 4),
-                    "citation": source.chunk.citation,
-                    "chunk_id": source.chunk.id,
-                    "text": source.chunk.text,
-                }
-                for source in self.sources
-            ],
+            "sources": [source.to_dict() for source in self.sources],
         }
 
 

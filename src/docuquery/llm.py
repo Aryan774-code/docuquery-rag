@@ -96,10 +96,16 @@ class ExtractiveClient:
 
 
 def build_user_prompt(question: str, contexts: Sequence[RetrievedChunk]) -> str:
-    """Format the retrieved chunks and the question as one user message."""
-    blocks = [
-        f"[{context.rank}] {context.chunk.citation}\n{context.chunk.text}" for context in contexts
-    ]
+    """Format the retrieved chunks and the question as one user message.
+
+    Each source is introduced by its number, its citation and, if it has one,
+    the heading path it sits under.
+    """
+    blocks = []
+    for context in contexts:
+        chunk = context.chunk
+        section = f" ({chunk.heading})" if chunk.heading else ""
+        blocks.append(f"[{context.rank}] {chunk.citation}{section}\n{chunk.text}")
     return "Sources:\n\n" + "\n\n".join(blocks) + f"\n\nQuestion: {question}"
 
 

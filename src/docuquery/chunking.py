@@ -1,19 +1,18 @@
-"""Document loading and overlapping word-window chunking."""
+"""Document loading and chunking along headings, paragraphs and sentences."""
 
 from __future__ import annotations
 
-import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from docuquery.structure import MARKDOWN_EXTENSIONS, Section, parse_document
+
 DEFAULT_CHUNK_SIZE = 120
 DEFAULT_OVERLAP = 30
 SUPPORTED_EXTENSIONS: tuple[str, ...] = (".txt", ".md")
-
-_WORD_SPAN_RE = re.compile(r"\S+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,7 +20,9 @@ class Chunk:
     """A contiguous slice of one source document.
 
     ``start_line`` and ``end_line`` are 1-based and inclusive, so a chunk can be
-    cited as ``source:start_line-end_line``.
+    cited as ``source:start_line-end_line``. ``heading`` is the path of Markdown
+    headings the chunk sits under, such as ``Guide > Rollback``, or an empty
+    string. It is context for retrieval and display, not part of ``text``.
     """
 
     id: str
@@ -30,6 +31,7 @@ class Chunk:
     text: str
     start_line: int
     end_line: int
+    heading: str = ""
 
     @property
     def citation(self) -> str:
@@ -52,7 +54,77 @@ class Chunk:
             text=str(data["text"]),
             start_line=int(data["start_line"]),
             end_line=int(data["end_line"]),
+            heading=str(data.get("heading", "")),
         )
+
+
+def validate_chunk_settings(chunk_size: int, overlap: int) -> None:
+    """Raise ``ValueError`` unless ``0 <= overlap < chunk_size``."""
+    if chunk_size <= 0:
+        raise ValueError(f"chunk_size must be a positive integer (got {chunk_size})")
+    if not 0 <= overlap < chunk_size:
+        raise ValueError(
+            "overlap must satisfy 0 <= overlap < chunk_size "
+            f"(got overlap {overlap}, chunk_size {chunk_size})"
+        )
+
+
+def _last_break(breaks: list[int], lowest: int, highest: int) -> int | None:
+    """Return the largest value of the sorted ``breaks`` within ``[lowest, highest]``."""
+    position = bisect_right(breaks, highest) - 1
+    if position >= 0 and breaks[position] >= lowest:
+        return breaks[position]
+    return None
+
+
+def _next_window(
+    section: Section, starts: list[int], covered: int, chunk_size: int
+) -> tuple[int, int]:
+    """Choose the next ``(start, end)`` word range of ``section``.
+
+    ``starts`` are the allowed start positions, largest overlap first, and
+    ``covered`` is where the previous window ended. In order of preference the
+    window ends at the end of the section, between paragraphs, between
+    sentences, and only then in the middle of a sentence. Ends that would add
+    less than a quarter of a chunk are a second choice.
+
+    At the start of a paragraph the overlap may shrink to fit the paragraph
+    whole. Inside a paragraph that is already being split it does not.
+    """
+    ends = ([section.end], section.paragraphs, section.sentences)
+    whole_paragraphs = (
+        covered == section.start or _last_break(section.paragraphs, covered, covered) is not None
+    )
+    for least in (max(1, chunk_size // 4), 1):
+        if whole_paragraphs:
+            attempts = [(start, breaks) for breaks in ends for start in starts]
+        else:
+            attempts = [(start, breaks) for start in starts for breaks in ends]
+        for start, breaks in attempts:
+            lowest = covered + (1 if breaks is ends[0] else least)
+            end = _last_break(breaks, lowest, start + chunk_size)
+            if end is not None:
+                return start, end
+
+    # The next sentence does not fit. It may still fit without the heading.
+    body = section.body
+    if covered < body <= starts[0] + chunk_size:
+        if _last_break([*section.sentences, section.end], body + 1, body + chunk_size) is not None:
+            return starts[0], body
+    return starts[0], starts[0] + chunk_size
+
+
+def _windows(section: Section, chunk_size: int, overlap: int) -> Iterator[tuple[int, int]]:
+    """Yield word ranges that cover ``section``, each ending later than the one before."""
+    clean_starts = sorted({section.body, *section.sentences})
+    starts = [section.start]
+    covered = section.start
+    while covered < section.end:
+        start, covered = _next_window(section, starts, covered, chunk_size)
+        yield start, covered
+        earliest = max(covered - overlap, start + 1)
+        inside = slice(bisect_left(clean_starts, earliest), bisect_right(clean_starts, covered))
+        starts = clean_starts[inside] or [earliest]
 
 
 def chunk_text(
@@ -61,62 +133,64 @@ def chunk_text(
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     overlap: int = DEFAULT_OVERLAP,
 ) -> list[Chunk]:
-    """Split ``text`` into windows of ``chunk_size`` words sharing ``overlap`` words.
+    """Split ``text`` into chunks of at most ``chunk_size`` words.
 
-    The original text between the first and last word of each window is kept
+    In Markdown sources a chunk never crosses a heading. Within a section,
+    chunks start and end between paragraphs or sentences; a sentence is only
+    cut when it is longer than ``chunk_size`` by itself. Neighbouring chunks of
+    one section share up to ``overlap`` words, rounded down to whole sentences
+    (exactly ``overlap`` words where a sentence had to be cut).
+
+    The original text between the first and last word of each chunk is kept
     verbatim (including line breaks), so chunks read like the source file.
-    The final window is never a pure subset of the previous one.
 
     Raises:
         ValueError: if ``chunk_size`` is not positive or ``overlap`` is not in
             ``[0, chunk_size)``.
     """
-    if chunk_size <= 0:
-        raise ValueError("chunk_size must be a positive integer")
-    if not 0 <= overlap < chunk_size:
-        raise ValueError("overlap must satisfy 0 <= overlap < chunk_size")
-
-    spans = [match.span() for match in _WORD_SPAN_RE.finditer(text)]
-    if not spans:
-        return []
-
-    newline_offsets = [offset for offset, char in enumerate(text) if char == "\n"]
-
-    def line_of(offset: int) -> int:
-        return bisect_left(newline_offsets, offset) + 1
-
-    step = chunk_size - overlap
+    validate_chunk_settings(chunk_size, overlap)
+    words, sections = parse_document(
+        text, markdown=source.lower().endswith(MARKDOWN_EXTENSIONS)
+    )
     chunks: list[Chunk] = []
-    start = 0
-    while True:
-        end = min(start + chunk_size, len(spans))
-        first_char = spans[start][0]
-        last_char = spans[end - 1][1]
-        index = len(chunks)
-        chunks.append(
-            Chunk(
-                id=f"{source}#{index}",
-                source=source,
-                index=index,
-                text=text[first_char:last_char],
-                start_line=line_of(first_char),
-                end_line=line_of(last_char - 1),
+    for section in sections:
+        for start, end in _windows(section, chunk_size, overlap):
+            first, last = words[start], words[end - 1]
+            index = len(chunks)
+            chunks.append(
+                Chunk(
+                    id=f"{source}#{index}",
+                    source=source,
+                    index=index,
+                    text=text[first.start : last.end],
+                    start_line=first.line,
+                    end_line=last.line,
+                    heading=section.heading,
+                )
             )
-        )
-        if end == len(spans):
-            break
-        start += step
     return chunks
 
 
-def iter_documents(
+def decode_document(data: bytes) -> tuple[str, bool]:
+    """Decode file contents as UTF-8 and return ``(text, is_valid)``.
+
+    A leading byte order mark is dropped and line endings become ``\\n``.
+    Invalid bytes are replaced, in which case ``is_valid`` is false.
+    """
+    try:
+        text, is_valid = data.decode("utf-8-sig"), True
+    except UnicodeDecodeError:
+        text, is_valid = data.decode("utf-8-sig", errors="replace"), False
+    return text.replace("\r\n", "\n").replace("\r", "\n"), is_valid
+
+
+def iter_files(
     root: Path, extensions: tuple[str, ...] = SUPPORTED_EXTENSIONS
-) -> Iterator[tuple[str, str]]:
-    """Yield ``(relative_posix_path, text)`` for each supported file under ``root``.
+) -> Iterator[tuple[str, Path]]:
+    """Yield ``(relative_posix_path, path)`` for each supported file under ``root``.
 
     Files are visited in sorted order so indexing is deterministic. Hidden
-    files and directories (names starting with a dot) are skipped. Bytes that
-    are not valid UTF-8 are replaced rather than aborting the run.
+    files and directories (names starting with a dot) are skipped.
 
     Raises:
         NotADirectoryError: if ``root`` is not an existing directory.
@@ -129,4 +203,19 @@ def iter_documents(
             continue
         if not path.is_file() or path.suffix.lower() not in extensions:
             continue
-        yield relative.as_posix(), path.read_text(encoding="utf-8", errors="replace")
+        yield relative.as_posix(), path
+
+
+def iter_documents(
+    root: Path, extensions: tuple[str, ...] = SUPPORTED_EXTENSIONS
+) -> Iterator[tuple[str, str]]:
+    """Yield ``(relative_posix_path, text)`` for each supported file under ``root``.
+
+    Uses the file order of :func:`iter_files`. Bytes that are not valid UTF-8
+    are replaced rather than aborting the run.
+
+    Raises:
+        NotADirectoryError: if ``root`` is not an existing directory.
+    """
+    for source, path in iter_files(root, extensions):
+        yield source, decode_document(path.read_bytes())[0]

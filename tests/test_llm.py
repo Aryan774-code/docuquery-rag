@@ -216,3 +216,11 @@ def test_ask_does_not_call_the_client_when_nothing_is_retrieved(index: DocIndex)
     assert answer.text == NO_MATCH
     assert answer.sources == []
     assert sdk.messages.calls == []
+
+
+def test_prompt_names_the_section_of_a_source():
+    chunk = Chunk(
+        "doc.md#1", "doc.md", 1, "It takes four minutes.", 9, 9, heading="Guide > Rollback"
+    )
+    prompt = build_user_prompt("How long?", [RetrievedChunk(chunk=chunk, score=1.0, rank=1)])
+    assert "[1] doc.md:9 (Guide > Rollback)\nIt takes four minutes." in prompt
