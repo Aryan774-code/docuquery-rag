@@ -30,7 +30,7 @@ is the result. It is small enough to read in one sitting.
   chunking.py     chunks with overlap, line numbers kept for citations
         |
         v
-  text.py         lowercase, stopword removal, plural folding
+  text.py         case folding, stopword removal, plural folding
         |
         v
   bm25.py         inverted index + Okapi BM25 scoring
@@ -54,11 +54,12 @@ is the result. It is small enough to read in one sitting.
 | --- | --- |
 | `structure.py` | Finds the headings, paragraphs and sentences where a document can be cut. |
 | `chunking.py` | Finds and decodes supported files and packs each into chunks of at most N words. Records the 1-based line range and the heading path of every chunk. |
-| `text.py` | Tokenizer, stopword list, a plural-only suffix stripper and a sentence splitter. |
+| `text.py` | Tokenizer, stopword list, a plural-only suffix stripper and a sentence splitter that uses the chunker's rules. |
 | `bm25.py` | `BM25Index`: postings lists, document lengths, idf and scoring. No third-party code. |
 | `index.py` | `DocIndex`: builds or updates the index, searches it, and saves or loads it as JSON. |
 | `llm.py` | The `LLMClient` protocol and its two implementations. |
 | `qa.py` | Retrieve, then answer. Skips the client entirely when nothing is retrieved. |
+| `evaluate.py` | Recall@k and MRR for a file of questions with known sources. |
 | `cli.py` | The `docuquery` command. |
 
 ### Chunks
@@ -94,8 +95,18 @@ class LLMClient(Protocol):
 `ExtractiveClient` does not generate text. It splits the retrieved chunks into
 sentences, scores each by how many distinct question terms it contains, and
 returns the best three verbatim, each tagged with the number of the source it
-came from. `AnthropicClient` sends the numbered sources and the question in one
-Messages API request and returns the model's reply.
+came from. Sentences are found with the same rules the chunker uses, so
+"Dr. Smith" and "e.g." do not end one, and lines inside a fenced code block of a
+Markdown file are never quoted. `AnthropicClient` sends the numbered sources and
+the question in one Messages API request and returns the model's reply.
+
+### Terms
+
+Words are case-folded (so "STRASSE" and "straße" match), stopwords are dropped,
+and plural endings are folded: `-s`, `-es` after `ch`, `sh`, `ss` and `x`, and
+`-ies`. To make both forms meet, some singular endings are trimmed as well, so
+an index term is not always a word: "queries" and "query" are both stored as
+`queri`, "movies" and "movie" as `movi`, "caches" and "cache" as `cach`.
 
 ## Install
 
@@ -118,7 +129,9 @@ pip install -e ".[anthropic]"
 ## Usage
 
 The repository includes three short sample documents in `examples/docs`. The
-output below is copied from a real run on Linux with Python 3.14.
+output below is copied from real runs on Linux.
+
+The command can also be run as `python -m docuquery`.
 
 Build the index:
 
@@ -191,6 +204,28 @@ Query: staging access
 With `--json` each result has `rank`, `score`, `citation`, `chunk_id`, `source`,
 `start_line`, `end_line`, `heading` and the full `text`.
 
+`--source GLOB` keeps only chunks from matching files and `--min-score` drops
+weak matches. Both work for `search` and `ask` and are applied before `--top-k`:
+
+```console
+$ docuquery search "staging access" --source "deploy*" --min-score 2
+Query: staging access
+
+[1] deployment.md:19-23  (score 2.376)  Deployment guide > Environments
+    ## Environments There are three environments: dev, staging and production. Staging mirrors production settings but uses a smaller database. Every change must...
+```
+
+The pattern is matched against the file's path inside the document folder, with
+`/` between folders. `*` also matches `/`, so `guides/*` covers subfolders, and
+letter case matters. `--source` can be given more than once. Scores are BM25
+scores: they depend on the documents and the query, so pick a `--min-score` by
+looking at `search` output first.
+
+In text output, control characters from documents, file names and the query are
+shown as escapes such as `\x1b`, so a document cannot change terminal colours,
+move the cursor or set the window title. `--json` output contains the text
+unchanged, in JSON's own escaping.
+
 ### Updating the index
 
 Run the same `index` command again after the documents change. Files whose
@@ -219,6 +254,85 @@ Index written to .docuquery/index.json
 `ask` and `search` stop with an error if the index is corrupt or was written in
 another format.
 
+`index` does not replace a file that is not a docuquery index. This protects
+against a mistyped `--index`:
+
+```console
+$ docuquery index examples/docs --index package.json
+error: package.json exists and is not a docuquery index; choose another --index path, or pass --force to replace the file
+```
+
+A damaged index file (truncated, or not JSON any more) counts as "not an index"
+too, so replacing it also needs `--force`.
+
+Files are left out, with a warning on stderr, when they cannot be read or when
+they are symbolic links that lead to a file outside the document folder. The
+rest of the folder is still indexed.
+
+### Checking whether the index is current
+
+`docuquery status` hashes the documents again and compares them with the hashes
+stored in the index. It writes nothing. After editing `deployment.md` and adding
+`new.txt`:
+
+```console
+$ docuquery status
+Index .docuquery/index.json, built 2026-12-28T18:40:40+00:00 from examples/docs
+
+Changed (1):
+  deployment.md
+
+Added (1):
+  new.txt
+
+The index is out of date. Run 'docuquery index examples/docs' to update it.
+```
+
+The exit code is 0 when the index is current, 1 when it is out of date and 2 on
+an error, so it can be used in a script. The folder is the one given to `index`,
+as it was typed; if that was a relative path, run `status` from the same place
+or pass the folder: `docuquery status path/to/docs`. `--json` prints the same
+lists as JSON.
+
+### Measuring retrieval
+
+`docuquery eval` takes a JSON Lines file with one question per line and the
+files that answer it, and reports how often those files are retrieved:
+
+```json
+{"question": "How long does a rollback take?", "sources": ["deployment.md"]}
+```
+
+```console
+$ docuquery eval examples/eval/qa.jsonl
+8 questions, top 4 chunks each
+
+rank  recall  question
+   1    1.00  How long does a rollback take?
+   1    1.00  When do releases go out?
+   1    1.00  Where are the logs stored?
+   1    1.00  What is the size limit for uploads?
+   1    1.00  How do I rotate an API token?
+   1    1.00  How many reviews does a pull request need?
+   1    1.00  How do I get production access?
+   1    1.00  Which environments exist and who gets access to staging?
+
+recall@4: 1.000
+MRR: 1.000
+```
+
+- `rank` is the position of the first retrieved chunk that comes from an
+  expected file, or `-` if there is none in the top k.
+- `recall` is the share of the expected files that appear in the top k.
+  `recall@k` is its mean over all questions.
+- `MRR` is the mean of `1 / rank`, counting 0 where there is no rank.
+
+The perfect score above says little: the example has eight easy questions over
+three short files. The command is meant for your own questions and documents,
+to compare settings such as `--chunk-size` or a change to the tokenizer. It
+measures retrieval only; no answer is generated and no model is called. Sources
+are compared as exact paths.
+
 ### Options
 
 | Command | Option | Default | Meaning |
@@ -227,10 +341,15 @@ another format.
 | `index` | `--chunk-size N` | `120` | Maximum words per chunk. |
 | `index` | `--overlap N` | `30` | Maximum words shared by neighbouring chunks. |
 | `index` | `--rebuild` | off | Chunk every file again instead of reusing unchanged ones. |
-| `search`, `ask` | `--index PATH` | `.docuquery/index.json` | Index file to read. |
-| `search`, `ask` | `--top-k N` | `4` | Number of chunks to retrieve. |
+| `index` | `--force` | off | Replace the file at `--index` even if it is not a docuquery index. |
+| `status`, `search`, `ask`, `eval` | `--index PATH` | `.docuquery/index.json` | Index file to read. |
+| `search`, `ask`, `eval` | `--top-k N` | `4` | Number of chunks to retrieve. |
+| `search`, `ask` | `--source GLOB` | all files | Only use chunks from matching files. Repeatable. |
+| `search`, `ask` | `--min-score SCORE` | none | Leave out chunks with a lower BM25 score. |
 | `ask` | `--llm NAME` | `extractive` | `extractive` or `anthropic`. |
-| `search`, `ask` | `--json` | off | Print the result as JSON. |
+| `ask` | `--max-tokens N` | `4096` | Longest reply to accept from `--llm anthropic`. |
+| `ask` | `--timeout SECONDS` | `120` | How long to wait for `--llm anthropic`. Also `DOCUQUERY_TIMEOUT`. |
+| `status`, `search`, `ask`, `eval` | `--json` | off | Print the result as JSON. |
 
 ### Using Claude for the answer
 
@@ -247,6 +366,17 @@ docuquery ask "How long does a rollback take?" --llm anthropic
   API is printed to stderr after the answer.
 - Retrieval still happens locally. Only the question and the retrieved chunks,
   with their file names, line ranges and headings, are sent.
+- Each chunk is sent inside its own tag, and the tag names carry a random marker
+  that is new for every request. The instructions tell the model that text
+  inside those tags is data and that only tags with the marker are real, so a
+  document cannot close its tag early or pass off its own text as another source
+  or as the question. This makes such tricks harder; it does not make the
+  model's answer trustworthy when the documents themselves are hostile.
+- The request waits at most 120 seconds. Change that with `--timeout` or
+  `DOCUQUERY_TIMEOUT`.
+- If the reply reaches `--max-tokens` before it is finished, the partial answer
+  is still printed, a warning goes to stderr, and `--json` output has
+  `"truncated": true` and `"stop_reason": "max_tokens"`.
 
 This path costs money and needs network access. The test suite exercises the
 adapter only against a stub client object, so I have not included sample output
@@ -259,18 +389,29 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The suite has 442 test cases and runs offline in about a second. It covers the
-tokenizer, chunk boundaries, BM25 scores checked against hand-computed values,
-index save, load and incremental updates, both clients, and the CLI. 300 of the
-cases are generated documents (with and without CRLF line endings and a byte
-order mark) whose cited line ranges are compared with the original lines.
+The suite runs offline in a few seconds. It covers the tokenizer, chunk
+boundaries, BM25 scores checked against hand-computed values, index save, load
+and incremental updates, both clients, and the CLI. Many of the cases are
+generated documents (with and without CRLF line endings and a byte order mark)
+whose cited line ranges are compared with the original lines. The Claude
+adapter is only ever run against a stub; no test uses the network.
+
+The same checks that run in CI:
+
+```bash
+ruff check .
+mypy src
+pytest --cov=docuquery --cov-fail-under=96
+python -m build && twine check dist/*
+```
 
 ## Limitations
 
 - Retrieval is lexical. A question has to share words with the passage that
   answers it. Synonyms and paraphrases are not matched.
 - The stemmer only folds common English plurals, and the stopword list is
-  English only.
+  English only. Plurals such as "statuses" and irregular ones such as "indices"
+  are not folded.
 - Sentences are found by punctuation, with a short list of English
   abbreviations. An unusual abbreviation can be taken for the end of a sentence.
 - Only the Markdown that affects chunking is recognised, not the full syntax.
@@ -283,7 +424,11 @@ order mark) whose cited line ranges are compared with the original lines.
 - The whole index is one JSON file that is loaded into memory for every
   question. This is fine for a few thousand chunks and not designed for more.
 - The index does not update itself. `ask` and `search` do not check whether the
-  documents have changed, so citations refer to the files as last indexed.
+  documents have changed, so citations refer to the files as last indexed. Run
+  `docuquery status` to see what changed.
+- A chunk that starts or ends in the middle of a fenced code block does not show
+  where the block began. The extractive client then guesses from the fence
+  lines it can see, and can get it wrong.
 - An incremental update still reads and hashes every file and rewrites the whole
   index file. It saves the chunking and tokenizing, not the reading and writing.
 - Only `.txt` and `.md` files are read. Files are assumed to be UTF-8; for any
@@ -292,7 +437,8 @@ order mark) whose cited line ranges are compared with the original lines.
 ## Roadmap
 
 - An optional embedding retriever and a hybrid ranking mode.
-- A small evaluation set to measure retrieval quality when changing the tokenizer.
+- A larger evaluation set. `docuquery eval` exists now, but the bundled example
+  is too easy to tell two tokenizers apart.
 
 ## License
 
