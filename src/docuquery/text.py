@@ -29,8 +29,18 @@ STOPWORDS: frozenset[str] = frozenset(
 )
 
 
-_ES_PLURALS = ("ches", "shes", "sses", "xes")
-_SILENT_E = ("che", "she", "xe")
+_ES_PLURALS = ("ches", "shes", "sses", "xes", "uses")
+_SILENT_E = ("che", "she", "xe", "use")
+# Plurals that no suffix rule can fold. Every value is its own stem.
+_IRREGULAR_PLURALS = {
+    "analyses": "analysis",
+    "appendices": "appendix",
+    "children": "child",
+    "criteria": "criterion",
+    "indices": "index",
+    "matrices": "matrix",
+    "vertices": "vertex",
+}
 _VOWELS = "aeiou"
 
 
@@ -42,14 +52,18 @@ def stem(token: str) -> str:
     plurals can come from, so that both forms land on the same index term:
     "chunks" and "chunk" give ``chunk``, "boxes" and "box" give ``box``,
     "caches" and "cache" give ``cach``, "queries" and "query" give ``queri``,
-    and "movies" and "movie" give ``movi``. The result is an index key, not
-    always a word.
+    "movies" and "movie" give ``movi``, and "statuses" and "status" give
+    ``status`` (which makes "houses" and "house" ``hous``). A few irregular
+    plurals such as "indices" are looked up in a table. The result is an index
+    key, not always a word. Stemming a stem again does not change it.
     """
     if len(token) <= 3:
         return token
+    if token in _IRREGULAR_PLURALS:
+        return _IRREGULAR_PLURALS[token]
     if token.endswith("ies") and len(token) > 4:
         return token[:-3] + "i"
-    if token.endswith(_ES_PLURALS):
+    if token.endswith(_ES_PLURALS) and len(token) > 4:
         return token[:-2]
     if token.endswith("s") and not token.endswith(("ss", "us", "is")):
         token = token[:-1]
@@ -100,30 +114,17 @@ def tokenize(text: str, *, keep_stopwords: bool = False) -> list[str]:
     return tokens
 
 
-def _fence_states(lines: list[str]) -> list[bool]:
+def _fence_states(lines: list[str], open_fence: str = "") -> list[bool]:
     """Return, for each line, whether it is a code fence or inside one.
 
-    ``text`` is often a chunk cut out of a longer document, so the first fence
-    line may be the *end* of a block that started before the chunk. Fence lines
-    alternate between opening and closing, and only an opening one can name a
-    language. If reading the first fence line as an opening one puts a language
-    on a closing line, and reading it as a closing one does not, the text is
-    taken to start inside a block.
+    ``open_fence`` is the marker (such as three backticks) of a block that
+    began before the first line. Nothing is guessed: with an empty
+    ``open_fence`` the first fence line opens a block.
     """
-    markers = {
-        number: marker
-        for number, line in enumerate(lines)
-        if (marker := FENCE_RE.match(line))
-    }
-    if not markers:
-        return [False] * len(lines)
-    named = [bool(marker[2].strip()) for marker in markers.values()]
-    starts_inside = any(named[1::2]) and not any(named[0::2])
-    first = next(iter(markers.values()))
     states: list[bool] = []
-    fence = first[1] if starts_inside else ""
-    for number in range(len(lines)):
-        marker = markers.get(number)
+    fence = open_fence
+    for line in lines:
+        marker = FENCE_RE.match(line)
         if fence:
             states.append(True)
             if marker and marker[1].startswith(fence) and not marker[2].strip():
@@ -136,7 +137,7 @@ def _fence_states(lines: list[str]) -> list[bool]:
     return states
 
 
-def split_sentences(text: str, *, code_fences: bool = True) -> list[str]:
+def split_sentences(text: str, *, code_fences: bool = True, open_fence: str = "") -> list[str]:
     """Split ``text`` into cleaned sentences.
 
     Breaks at the end of a sentence, at blank lines, at Markdown list items and
@@ -146,10 +147,13 @@ def split_sentences(text: str, *, code_fences: bool = True) -> list[str]:
     horizontal rules are dropped and whitespace is collapsed.
 
     With ``code_fences`` true, fenced code blocks are left out entirely: a line
-    of code is not a sentence. Pass false for plain text sources.
+    of code is not a sentence. Pass false for plain text sources. When ``text``
+    is a piece cut out of a longer document and begins inside a fenced block,
+    pass that block's fence marker as ``open_fence``
+    (:attr:`docuquery.chunking.Chunk.open_fence` holds it for a chunk).
     """
     lines = text.split("\n")
-    in_code = _fence_states(lines) if code_fences else [False] * len(lines)
+    in_code = _fence_states(lines, open_fence) if code_fences else [False] * len(lines)
     sentences: list[str] = []
     current: list[str] = []
 

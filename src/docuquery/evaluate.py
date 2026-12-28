@@ -5,6 +5,10 @@ The file is JSON Lines: one object per line with a ``question`` and the list of
 
     {"question": "How long does a rollback take?", "sources": ["deployment.md"]}
 
+An empty list marks a question that the documents do not answer. Such a
+question counts as handled correctly when nothing is retrieved for it, and it
+is left out of recall and MRR.
+
 Only retrieval is measured. No answer is generated and no model is called.
 """
 
@@ -24,7 +28,10 @@ class EvalFormatError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class EvalCase:
-    """One question and the source files expected among its results."""
+    """One question and the source files expected among its results.
+
+    ``expected`` is empty for a question the documents do not answer.
+    """
 
     question: str
     expected: tuple[str, ...]
@@ -37,13 +44,21 @@ class EvalResult:
 
     ``first_rank`` is the 1-based rank of the best chunk from an expected
     source, or ``None`` if none was retrieved. ``recall`` is the fraction of
-    the expected sources that were retrieved.
+    the expected sources that were retrieved; for a question without an answer
+    it is 1.0 when nothing was retrieved and 0.0 otherwise.
     """
 
     case: EvalCase
     retrieved: tuple[str, ...]
     first_rank: int | None
     recall: float
+
+    def recall_at(self, cutoff: int) -> float:
+        """The fraction of the expected sources among the first ``cutoff`` chunks."""
+        expected = set(self.case.expected)
+        if not expected:
+            return self.recall
+        return len(expected.intersection(self.retrieved[:cutoff])) / len(expected)
 
     @property
     def reciprocal_rank(self) -> float:
@@ -64,28 +79,78 @@ class EvalResult:
 
 @dataclass(frozen=True, slots=True)
 class EvalReport:
-    """Per-question results and their means over all questions."""
+    """Per-question results and their means.
+
+    Recall and MRR are means over the questions that have an answer
+    (:attr:`answerable`). Questions without one are counted in
+    :attr:`no_answer` and :attr:`no_answer_correct`. With no answerable
+    question at all, recall and MRR are 0.0 and mean nothing.
+    """
 
     top_k: int
     results: tuple[EvalResult, ...]
 
     @property
+    def answerable(self) -> tuple[EvalResult, ...]:
+        """The results of the questions that have at least one expected source."""
+        return tuple(result for result in self.results if result.case.expected)
+
+    @property
+    def no_answer(self) -> int:
+        """How many questions have no expected source."""
+        return len(self.results) - len(self.answerable)
+
+    @property
+    def no_answer_correct(self) -> int:
+        """How many questions without an answer had nothing retrieved."""
+        return sum(
+            1 for result in self.results if not result.case.expected and not result.retrieved
+        )
+
+    @property
+    def cutoffs(self) -> tuple[int, ...]:
+        """The ranks recall is reported at: 1, 3 and ``top_k``, as far as ``top_k`` reaches."""
+        return tuple(sorted({cutoff for cutoff in (1, 3) if cutoff < self.top_k} | {self.top_k}))
+
+    def recall_at(self, cutoff: int) -> float:
+        """Mean share of the expected sources found among the first ``cutoff`` chunks."""
+        answerable = self.answerable
+        if not answerable:
+            return 0.0
+        return sum(result.recall_at(cutoff) for result in answerable) / len(answerable)
+
+    @property
     def recall(self) -> float:
-        """Mean recall over all questions (recall@k)."""
-        return sum(result.recall for result in self.results) / len(self.results)
+        """Mean recall over the answerable questions (recall@k)."""
+        return self.recall_at(self.top_k)
 
     @property
     def mrr(self) -> float:
-        """Mean reciprocal rank over all questions."""
-        return sum(result.reciprocal_rank for result in self.results) / len(self.results)
+        """Mean reciprocal rank over the answerable questions."""
+        answerable = self.answerable
+        if not answerable:
+            return 0.0
+        return sum(result.reciprocal_rank for result in answerable) / len(answerable)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialise the report to a JSON-compatible dict."""
+        """Serialise the report to a JSON-compatible dict.
+
+        ``recall_at_k``, ``recall_at`` and ``mrr`` are ``None`` when no
+        question has an answer.
+        """
+        scored = bool(self.answerable)
         return {
             "top_k": self.top_k,
             "questions": len(self.results),
-            "recall_at_k": round(self.recall, 4),
-            "mrr": round(self.mrr, 4),
+            "answerable": len(self.answerable),
+            "recall_at_k": round(self.recall, 4) if scored else None,
+            "recall_at": (
+                {str(cutoff): round(self.recall_at(cutoff), 4) for cutoff in self.cutoffs}
+                if scored
+                else None
+            ),
+            "mrr": round(self.mrr, 4) if scored else None,
+            "no_answer": {"questions": self.no_answer, "correct": self.no_answer_correct},
             "results": [result.to_dict() for result in self.results],
         }
 
@@ -118,20 +183,28 @@ def load_cases(path: Path) -> list[EvalCase]:
         question, sources = item.get("question"), item.get("sources")
         if not isinstance(question, str) or not question.strip():
             raise fail(number, "'question' must be a non-empty string")
-        if (
-            not isinstance(sources, list)
-            or not sources
-            or not all(isinstance(source, str) and source for source in sources)
+        if not isinstance(sources, list) or not all(
+            isinstance(source, str) and source for source in sources
         ):
-            raise fail(number, "'sources' must be a non-empty list of file paths")
+            raise fail(
+                number,
+                "'sources' must be a list of file paths (an empty list for a question "
+                "without an answer)",
+            )
         cases.append(EvalCase(question, tuple(dict.fromkeys(sources)), number))
     if not cases:
         raise EvalFormatError(f"{path.as_posix()}: no questions found")
     return cases
 
 
-def evaluate(index: DocIndex, cases: list[EvalCase], top_k: int = 4) -> EvalReport:
+def evaluate(
+    index: DocIndex, cases: list[EvalCase], top_k: int = 4, *, min_score: float | None = None
+) -> EvalReport:
     """Search ``index`` for every question and score the results.
+
+    ``min_score`` drops chunks with a lower BM25 score, as in
+    :meth:`DocIndex.search`. It is what lets a question without an answer come
+    back empty.
 
     Raises:
         ValueError: if ``cases`` is empty or ``top_k`` is not positive.
@@ -142,11 +215,15 @@ def evaluate(index: DocIndex, cases: list[EvalCase], top_k: int = 4) -> EvalRepo
         raise ValueError("top_k must be a positive integer")
     results = []
     for case in cases:
-        retrieved = tuple(hit.chunk.source for hit in index.search(case.question, top_k=top_k))
+        hits = index.search(case.question, top_k=top_k, min_score=min_score)
+        retrieved = tuple(hit.chunk.source for hit in hits)
         expected = set(case.expected)
         first_rank = next(
             (rank for rank, source in enumerate(retrieved, start=1) if source in expected), None
         )
-        recall = len(expected.intersection(retrieved)) / len(expected)
+        if expected:
+            recall = len(expected.intersection(retrieved)) / len(expected)
+        else:
+            recall = 0.0 if retrieved else 1.0
         results.append(EvalResult(case, retrieved, first_rank, recall))
     return EvalReport(top_k=top_k, results=tuple(results))

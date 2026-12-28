@@ -27,7 +27,7 @@ from docuquery.text import tokenize
 
 # Raise this whenever the file layout, the chunker or the tokenizer changes:
 # incremental updates reuse stored chunks and terms only within one version.
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 DEFAULT_INDEX_PATH = Path(".docuquery") / "index.json"
 
 

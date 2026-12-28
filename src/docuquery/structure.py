@@ -61,16 +61,21 @@ class Section:
     sentences: list[int] = field(default_factory=list)
 
 
-def _classify_markdown(lines: list[str]) -> tuple[dict[int, tuple[int, str]], set[int], set[int]]:
-    """Return ``(headings, underlines, code)`` keyed by 0-based line number.
+def _classify_markdown(
+    lines: list[str],
+) -> tuple[dict[int, tuple[int, str]], set[int], set[int], dict[int, tuple[str, str]]]:
+    """Return ``(headings, underlines, code, fences)`` keyed by 0-based line number.
 
     ``headings`` maps a line to its level and title, ``underlines`` holds the
     ``===`` or ``---`` line below a two-line heading, and ``code`` holds fenced
-    code and front matter, where ``#`` does not start a heading.
+    code and front matter, where ``#`` does not start a heading. ``fences``
+    maps each line of a fenced block to the fence marker that is open before
+    the line and the one that is open after it (an empty string for none).
     """
     headings: dict[int, tuple[int, str]] = {}
     underlines: set[int] = set()
     code: set[int] = set()
+    fences: dict[int, tuple[str, str]] = {}
 
     position = 0
     if len(lines) > 1 and lines[0].rstrip() == "---" and _FRONT_MATTER_KEY_RE.match(lines[1]):
@@ -86,12 +91,15 @@ def _classify_markdown(lines: list[str]) -> tuple[dict[int, tuple[int, str]], se
         marker = FENCE_RE.match(line)
         if fence:
             code.add(number)
+            before = fence
             if marker and marker[1].startswith(fence) and not marker[2].strip():
                 fence = ""
+            fences[number] = (before, fence)
             continue
         if marker and not (marker[1][0] == "`" and "`" in marker[2]):
             fence = marker[1]
             code.add(number)
+            fences[number] = ("", fence)
             continue
         if atx := _ATX_HEADING_RE.match(line):
             headings[number] = (len(atx[1]), _heading_title(atx[2]))
@@ -100,7 +108,7 @@ def _classify_markdown(lines: list[str]) -> tuple[dict[int, tuple[int, str]], se
         if underline and _is_lone_text_line(lines, number - 1, headings, underlines, code):
             headings[number - 1] = (1 if underline[1][0] == "=" else 2, lines[number - 1].strip())
             underlines.add(number)
-    return headings, underlines, code
+    return headings, underlines, code, fences
 
 
 def _heading_title(raw: str) -> str:
@@ -150,12 +158,26 @@ def parse_document(text: str, *, markdown: bool) -> tuple[list[Word], list[Secti
     follows it, so no section consists of headings only unless the document
     ends with one.
     """
+    words, sections, _ = parse_with_fences(text, markdown=markdown)
+    return words, sections
+
+
+def parse_with_fences(
+    text: str, *, markdown: bool
+) -> tuple[list[Word], list[Section], dict[int, tuple[str, str]]]:
+    """Like :func:`parse_document`, and also say where fenced code blocks are open.
+
+    The third value maps the 0-based number of each line of a fenced block to
+    the fence marker that is open before that line and the one open after it.
+    It is empty for plain text.
+    """
     lines = text.split("\n")
     headings: dict[int, tuple[int, str]] = {}
     underlines: set[int] = set()
     code: set[int] = set()
+    fences: dict[int, tuple[str, str]] = {}
     if markdown:
-        headings, underlines, code = _classify_markdown(lines)
+        headings, underlines, code, fences = _classify_markdown(lines)
 
     words: list[Word] = []
     section = Section(start=0, body=0)
@@ -217,4 +239,4 @@ def parse_document(text: str, *, markdown: bool) -> tuple[list[Word], list[Secti
         after_blank = False
         after_code = in_code
     section.end = len(words)
-    return words, [item for item in sections if item.end > item.start]
+    return words, [item for item in sections if item.end > item.start], fences

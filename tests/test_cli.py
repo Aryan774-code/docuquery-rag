@@ -481,7 +481,9 @@ def test_eval_reports_bad_question_files(
         '{"question": "ok", "sources": ["a.md"]}\n\nnot json\n': "qa.jsonl:3: not valid JSON",
         '["a"]\n': "qa.jsonl:1: expected an object",
         '{"question": " ", "sources": ["a.md"]}\n': "qa.jsonl:1: 'question'",
-        '{"question": "q", "sources": []}\n': "qa.jsonl:1: 'sources'",
+        '{"question": "q", "sources": [""]}\n': "qa.jsonl:1: 'sources'",
+        '{"question": "q", "sources": [1]}\n': "qa.jsonl:1: 'sources'",
+        '{"question": "q"}\n': "qa.jsonl:1: 'sources'",
         '{"question": "q", "sources": "a.md"}\n': "qa.jsonl:1: 'sources'",
         "\n\n": "no questions found",
     }

@@ -9,11 +9,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from docuquery.structure import MARKDOWN_EXTENSIONS, Section, parse_document
+from docuquery.structure import MARKDOWN_EXTENSIONS, Section, parse_with_fences
 
 DEFAULT_CHUNK_SIZE = 120
 DEFAULT_OVERLAP = 30
 SUPPORTED_EXTENSIONS: tuple[str, ...] = (".txt", ".md")
+_FENCE_MARKER_RE = re.compile(r"(?:`{3,}|~{3,})?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +25,9 @@ class Chunk:
     cited as ``source:start_line-end_line``. ``heading`` is the path of Markdown
     headings the chunk sits under, such as ``Guide > Rollback``, or an empty
     string. It is context for retrieval and display, not part of ``text``.
+    ``open_fence`` is the marker (such as three backticks) of the fenced code
+    block the chunk starts inside, or an empty string if it starts in prose or
+    on the line that opens a block.
     """
 
     id: str
@@ -33,6 +37,7 @@ class Chunk:
     start_line: int
     end_line: int
     heading: str = ""
+    open_fence: str = ""
 
     @property
     def citation(self) -> str:
@@ -51,7 +56,8 @@ class Chunk:
 
         Raises:
             ValueError: if the source is not a relative path inside the document
-                folder, the index is negative or the line range is impossible.
+                folder, the index is negative, the line range is impossible or
+                ``open_fence`` is not a fence marker.
         """
         chunk = cls(
             id=str(data["id"]),
@@ -61,7 +67,10 @@ class Chunk:
             start_line=int(data["start_line"]),
             end_line=int(data["end_line"]),
             heading=str(data.get("heading", "")),
+            open_fence=str(data.get("open_fence", "")),
         )
+        if not _FENCE_MARKER_RE.fullmatch(chunk.open_fence):
+            raise ValueError(f"chunk open_fence {chunk.open_fence!r} is not a fence marker")
         if not is_safe_source(chunk.source):
             raise ValueError(f"chunk source {chunk.source!r} is not a path inside the folder")
         if chunk.index < 0:
@@ -175,7 +184,7 @@ def chunk_text(
             ``[0, chunk_size)``.
     """
     validate_chunk_settings(chunk_size, overlap)
-    words, sections = parse_document(
+    words, sections, fences = parse_with_fences(
         text, markdown=source.lower().endswith(MARKDOWN_EXTENSIONS)
     )
     chunks: list[Chunk] = []
@@ -183,6 +192,9 @@ def chunk_text(
         for start, end in _windows(section, chunk_size, overlap):
             first, last = words[start], words[end - 1]
             index = len(chunks)
+            # A chunk that starts in the middle of a line is past that line's fence.
+            mid_line = start > 0 and words[start - 1].line == first.line
+            open_fence = fences.get(first.line - 1, ("", ""))[1 if mid_line else 0]
             chunks.append(
                 Chunk(
                     id=f"{source}#{index}",
@@ -192,6 +204,7 @@ def chunk_text(
                     start_line=first.line,
                     end_line=last.line,
                     heading=section.heading,
+                    open_fence=open_fence,
                 )
             )
     return chunks

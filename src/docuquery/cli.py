@@ -206,6 +206,13 @@ def build_parser() -> argparse.ArgumentParser:
     eval_cmd.add_argument(
         "--top-k", type=int, default=4, help="number of chunks to retrieve (default: 4)"
     )
+    eval_cmd.add_argument(
+        "--min-score",
+        type=float,
+        default=None,
+        metavar="SCORE",
+        help="leave out chunks with a lower BM25 score",
+    )
     eval_cmd.add_argument("--json", action="store_true", help="print the result as JSON")
     return parser
 
@@ -286,15 +293,24 @@ def format_eval(report: EvalReport) -> str:
     lines = [f"{len(report.results)} questions, top {report.top_k} chunks each", ""]
     lines.append("rank  recall  question")
     for result in report.results:
+        question = _line(result.case.question)
+        if not result.case.expected:
+            verdict = "fail" if result.retrieved else "pass"
+            lines.append(f"   -  {verdict:>6}  {question} (no answer expected)")
+            continue
         rank = str(result.first_rank) if result.first_rank else "-"
-        lines.append(f"{rank:>4}  {result.recall:>6.2f}  {_line(result.case.question)}")
-    lines.extend(
-        [
-            "",
-            f"recall@{report.top_k}: {report.recall:.3f}",
-            f"MRR: {report.mrr:.3f}",
-        ]
-    )
+        lines.append(f"{rank:>4}  {result.recall:>6.2f}  {question}")
+    lines.append("")
+    if report.answerable:
+        lines.extend(
+            f"recall@{cutoff}: {report.recall_at(cutoff):.3f}" for cutoff in report.cutoffs
+        )
+        lines.append(f"MRR: {report.mrr:.3f}")
+    if report.no_answer:
+        lines.append(
+            "no-answer questions with nothing retrieved: "
+            f"{report.no_answer_correct} of {report.no_answer}"
+        )
     return "\n".join(lines)
 
 
@@ -447,6 +463,12 @@ def _run_search(args: argparse.Namespace) -> int:
 
 
 def _run_ask(args: argparse.Namespace) -> int:
+    if args.max_tokens <= 0:
+        _error("--max-tokens must be a positive integer")
+        return 2
+    if args.timeout is not None and not (math.isfinite(args.timeout) and args.timeout > 0):
+        _error("--timeout must be a positive number of seconds")
+        return 2
     index = _load_for_query(args)
     if index is None:
         return 2
@@ -513,10 +535,18 @@ def _run_eval(args: argparse.Namespace) -> int:
     if index is None:
         return 2
     try:
-        report = evaluate(index, load_cases(args.questions), top_k=args.top_k)
+        cases = load_cases(args.questions)
     except (OSError, EvalFormatError) as exc:
         _error(exc)
         return 2
+    for case in cases:
+        for source in case.expected:
+            if source not in index.files:
+                _warn(
+                    f"{args.questions.as_posix()}:{case.line}: expected source {source} "
+                    "is not in the index, so it can never be retrieved"
+                )
+    report = evaluate(index, cases, top_k=args.top_k, min_score=args.min_score)
     if args.json:
         _print_json(report.to_dict())
     else:

@@ -407,9 +407,12 @@ def test_cli_rejects_a_bad_timeout_before_any_request(
     assert cli.main(["index", str(docs_dir), "--index", str(path)]) == 0
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
     capsys.readouterr()
-    code = cli.main(["ask", "compost", "--index", str(path), "--llm", "anthropic", "--timeout", "0"])
-    assert code == 1
-    assert "timeout must be a positive number" in capsys.readouterr().err
+    arguments = ["ask", "compost", "--index", str(path), "--llm", "anthropic"]
+    assert cli.main([*arguments, "--timeout", "0"]) == 2
+    assert "--timeout must be a positive number" in capsys.readouterr().err
+    monkeypatch.setenv("DOCUQUERY_TIMEOUT", "soon")
+    assert cli.main(arguments) == 1
+    assert "DOCUQUERY_TIMEOUT must be a positive number" in capsys.readouterr().err
 
 
 def test_extractive_never_quotes_fenced_code_from_markdown():
