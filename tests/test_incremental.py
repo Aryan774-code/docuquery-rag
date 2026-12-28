@@ -140,19 +140,40 @@ def as_binary(path: Path) -> None:
     path.write_bytes(b"\xff\xfe\x00")
 
 
-@pytest.mark.parametrize("damage", [as_format_1, as_truncated, as_binary])
-def test_cli_replaces_an_unusable_index(
-    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], damage: Any
+def test_cli_replaces_an_index_from_another_format_version(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
     path = tmp_path / "index.json"
     run_index(docs_dir, path)
-    damage(path)
+    as_format_1(path)
     capsys.readouterr()
 
     assert main(["ask", "compost", "--index", str(path)]) == 2
     assert "run 'docuquery index <dir>' to rebuild it" in capsys.readouterr().err
 
     assert run_index(docs_dir, path) == 0
+    assert "Existing index cannot be reused" in capsys.readouterr().out
+    assert comparable(DocIndex.load(path)) == comparable(build_index(docs_dir))
+
+
+@pytest.mark.parametrize("damage", [as_truncated, as_binary])
+def test_cli_replaces_a_damaged_index_only_with_force(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], damage: Any
+):
+    path = tmp_path / "index.json"
+    run_index(docs_dir, path)
+    damage(path)
+    damaged = path.read_bytes()
+    capsys.readouterr()
+
+    assert main(["ask", "compost", "--index", str(path)]) == 2
+    assert "is not a docuquery index" in capsys.readouterr().err
+
+    assert run_index(docs_dir, path) == 2
+    assert "pass --force" in capsys.readouterr().err
+    assert path.read_bytes() == damaged
+
+    assert run_index(docs_dir, path, "--force") == 0
     assert "Existing index cannot be reused" in capsys.readouterr().out
     assert comparable(DocIndex.load(path)) == comparable(build_index(docs_dir))
 

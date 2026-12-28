@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from docuquery.cli import main
+from docuquery.cli import escape_control, format_answer, format_hits, main
+from docuquery.index import DocIndex
 
 
 @pytest.fixture
@@ -158,7 +159,28 @@ def test_index_command_does_not_overwrite_a_document(
     assert document.read_bytes() == before
 
 
-def test_unreadable_document_is_a_clean_error(
+def test_unreadable_documents_are_skipped_with_a_warning(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    read_bytes = Path.read_bytes
+
+    def deny_garden(self: Path) -> bytes:
+        if self.name == "garden.md":
+            raise PermissionError(13, "Permission denied", str(self))
+        return read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", deny_garden)
+    path = tmp_path / "index.json"
+    assert main(["index", str(docs_dir), "--index", str(path)]) == 0
+    captured = capsys.readouterr()
+    assert "warning: skipped garden.md: it cannot be read (Permission denied)" in captured.err
+    assert "Indexed 1 files" in captured.out
+    monkeypatch.undo()
+    assert set(DocIndex.load(path).files) == {"kitchen/bread.txt"}
+
+
+def test_nothing_is_written_when_every_document_is_unreadable(
     docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -167,8 +189,9 @@ def test_unreadable_document_is_a_clean_error(
 
     monkeypatch.setattr(Path, "read_bytes", deny)
     path = tmp_path / "index.json"
-    assert main(["index", str(docs_dir), "--index", str(path)]) == 2
-    assert "garden.md" in capsys.readouterr().err
+    assert main(["index", str(docs_dir), "--index", str(path)]) == 1
+    err = capsys.readouterr().err
+    assert "skipped garden.md" in err and "skipped kitchen/bread.txt" in err
     assert not path.exists()
 
 
@@ -192,3 +215,297 @@ def test_json_output_survives_a_limited_console_encoding(
     assert main(["ask", "opens", "--index", str(path), "--json"]) == 0
     sys.stdout.flush()
     assert "caf\u00e9" in json.loads(raw.getvalue())["answer"]
+
+
+# --- index: overwriting, links -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b'{"name": "my-package", "version": "1.0.0"}', b"plain notes, not JSON", b"", b"[1, 2]"],
+)
+def test_index_command_does_not_replace_a_file_that_is_not_an_index(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], content: bytes
+):
+    target = tmp_path / "package.json"
+    target.write_bytes(content)
+    for extra in ([], ["--rebuild"]):
+        assert main(["index", str(docs_dir), "--index", str(target), *extra]) == 2
+        err = capsys.readouterr().err
+        assert "is not a docuquery index" in err and "--force" in err
+        assert target.read_bytes() == content
+
+
+def test_index_command_replaces_any_file_with_force(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    target = tmp_path / "package.json"
+    target.write_text('{"name": "my-package"}', encoding="utf-8")
+    assert main(["index", str(docs_dir), "--index", str(target), "--force"]) == 0
+    assert len(DocIndex.load(target).files) == 2
+
+
+def test_index_command_updates_an_existing_index_without_force(
+    index_path: Path, docs_dir: Path, capsys: pytest.CaptureFixture[str]
+):
+    assert main(["index", str(docs_dir), "--index", str(index_path)]) == 0
+    assert main(["index", str(docs_dir), "--index", str(index_path), "--rebuild"]) == 0
+
+
+def _symlink(link: Path, target: Path, *, directory: bool = False) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=directory)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links cannot be created here")
+
+
+def test_links_out_of_the_document_folder_are_skipped_with_a_warning(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    outside = tmp_path / "private"
+    (outside / "folder").mkdir(parents=True)
+    (outside / "secret.md").write_text("The vault password is tomato-pie.\n", encoding="utf-8")
+    (outside / "folder" / "deep.md").write_text("Buried tomato treasure.\n", encoding="utf-8")
+    _symlink(docs_dir / "leak.md", outside / "secret.md")
+    _symlink(docs_dir / "linked", outside / "folder", directory=True)
+    _symlink(docs_dir / "alias.md", docs_dir / "garden.md")
+
+    path = tmp_path / "index.json"
+    assert main(["index", str(docs_dir), "--index", str(path)]) == 0
+    err = capsys.readouterr().err
+    assert "warning: skipped leak.md: it resolves to a file outside the document folder" in err
+    index = DocIndex.load(path)
+    assert set(index.files) == {"alias.md", "garden.md", "kitchen/bread.txt"}
+    assert "tomato-pie" not in path.read_text(encoding="utf-8")
+    assert "treasure" not in path.read_text(encoding="utf-8")
+
+    assert main(["status", str(docs_dir), "--index", str(path)]) == 0
+    assert "skipped leak.md" in capsys.readouterr().err
+
+
+# --- control characters ---------------------------------------------------------
+
+ESCAPES = "\x1b]0;owned\x07\x1b[2J\x1b[31mred\x9b0m \u202egnp.exe\r\x00\x7f"
+
+
+def test_escape_control_makes_control_characters_visible():
+    assert escape_control("a\x1b[31mb\tc\nd") == "a\\x1b[31mb\tc\nd"
+    assert escape_control("a\nb\u2028c", single_line=True) == "a\\x0ab\\u2028c"
+    escaped = escape_control(ESCAPES)
+    assert escaped.isprintable()
+    assert "\\x1b]0;owned\\x07" in escaped and "\\u202e" in escaped and "\\x9b" in escaped
+    assert escape_control("Caf\u00e9 \u2714 \u0939\u093f") == "Caf\u00e9 \u2714 \u0939\u093f"
+
+
+def test_text_output_escapes_control_characters_and_json_does_not(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    text = f"# Pager{ESCAPES} duty\n\nThe pager {ESCAPES} rotation changes every Monday morning.\n"
+    (docs_dir / "pager.md").write_bytes(text.encode("utf-8"))
+    path = tmp_path / "index.json"
+    assert main(["index", str(docs_dir), "--index", str(path)]) == 0
+    capsys.readouterr()
+
+    for command in ("search", "ask"):
+        assert main([command, "pager\x1b[1m rotation", "--index", str(path)]) == 0
+        captured = capsys.readouterr()
+        assert captured.out.replace("\n", "").isprintable()
+        assert "\\x1b[2J" in captured.out
+        assert "\x1b" not in captured.out and "\u202e" not in captured.out
+
+        assert main([command, "pager rotation", "--index", str(path), "--json"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        hit = (payload.get("results") or payload.get("sources"))[0]
+        assert ESCAPES.replace("\r", "\n") in hit["text"]
+
+
+def test_error_messages_escape_control_characters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    assert main(["search", "x", "--index", str(tmp_path / "missing\x1b[2J.json")]) == 2
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "\\x1b[2J" in err
+
+
+def test_formatters_escape_every_field():
+    from docuquery.chunking import Chunk
+    from docuquery.index import RetrievedChunk
+    from docuquery.qa import Answer
+
+    chunk = Chunk("a\x1b.md#0", "a\x1b.md", 0, "body\x1b text", 1, 1, heading="H\x1b\nfake")
+    hit = RetrievedChunk(chunk=chunk, score=1.0, rank=1)
+    answer = Answer(question="q\x1b", text="line\x1b one\nline two", sources=[hit], client="x")
+    for rendered in (format_answer(answer), format_hits("q\x1b", [hit])):
+        assert "\x1b" not in rendered
+        assert rendered.count("\\x1b") >= 3
+    assert "H\\x1b\\x0afake" in format_hits("q", [hit])
+
+
+# --- --source and --min-score -----------------------------------------------------
+
+
+def test_source_option_limits_results_to_matching_files(
+    index_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    def sources(*extra: str) -> list[str]:
+        assert main(["search", "bread garden water", "--index", str(index_path), "--json",
+                     "--top-k", "10", *extra]) == 0
+        results = json.loads(capsys.readouterr().out)["results"]
+        assert [result["rank"] for result in results] == list(range(1, len(results) + 1))
+        return sorted({result["source"] for result in results})
+
+    assert sources() == ["garden.md", "kitchen/bread.txt"]
+    assert sources("--source", "kitchen/*") == ["kitchen/bread.txt"]
+    assert sources("--source", "*.md") == ["garden.md"]
+    assert sources("--source", "*.md", "--source", "*.txt") == ["garden.md", "kitchen/bread.txt"]
+    assert sources("--source", "nothing/*") == []
+
+
+def test_source_option_applies_before_top_k(index_path: Path, capsys: pytest.CaptureFixture[str]):
+    arguments = ["search", "bread garden water", "--index", str(index_path), "--json", "--top-k", "1"]
+    assert main(arguments) == 0
+    best = json.loads(capsys.readouterr().out)["results"][0]["source"]
+    other = "garden.md" if best != "garden.md" else "kitchen/bread.txt"
+    assert main([*arguments, "--source", other]) == 0
+    results = json.loads(capsys.readouterr().out)["results"]
+    assert [result["source"] for result in results] == [other]
+    assert results[0]["rank"] == 1
+
+
+def test_min_score_option_drops_weak_results(index_path: Path, capsys: pytest.CaptureFixture[str]):
+    arguments = ["search", "bread garden water", "--index", str(index_path), "--json", "--top-k", "10"]
+    assert main(arguments) == 0
+    scores = [result["score"] for result in json.loads(capsys.readouterr().out)["results"]]
+    assert len(scores) >= 2 and scores[0] > scores[-1]
+    threshold = (scores[0] + scores[1]) / 2 if scores[0] > scores[1] else scores[0]
+    assert main([*arguments, "--min-score", str(threshold)]) == 0
+    kept = [result["score"] for result in json.loads(capsys.readouterr().out)["results"]]
+    assert kept and all(score >= threshold for score in kept) and len(kept) < len(scores)
+    assert main([*arguments, "--min-score", "1000"]) == 0
+    assert json.loads(capsys.readouterr().out)["results"] == []
+    assert main([*arguments, "--min-score", "nan"]) == 2
+    assert "--min-score" in capsys.readouterr().err
+
+
+def test_ask_command_honours_source_and_min_score(
+    index_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    arguments = ["ask", "How long do I bake the loaf?", "--index", str(index_path)]
+    assert main([*arguments, "--source", "*.md"]) == 0
+    assert "kitchen/bread.txt" not in capsys.readouterr().out
+    assert main([*arguments, "--min-score", "1000"]) == 0
+    assert "No indexed passage matches the question." in capsys.readouterr().out
+
+
+# --- status -----------------------------------------------------------------------
+
+
+def test_status_reports_an_up_to_date_index(
+    index_path: Path, docs_dir: Path, capsys: pytest.CaptureFixture[str]
+):
+    assert main(["status", "--index", str(index_path)]) == 0
+    assert "The index is up to date (2 files)." in capsys.readouterr().out
+    assert main(["status", str(docs_dir), "--index", str(index_path), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["stale"] is False
+    assert payload["changed"] == payload["added"] == payload["removed"] == []
+    assert payload["unchanged"] == 2
+
+
+def test_status_lists_changed_added_and_removed_files(
+    index_path: Path, docs_dir: Path, capsys: pytest.CaptureFixture[str]
+):
+    before = index_path.read_bytes()
+    (docs_dir / "garden.md").write_text("# Garden\n\nAll new text here.\n", encoding="utf-8")
+    (docs_dir / "new.txt").write_text("A brand new file.\n", encoding="utf-8")
+    (docs_dir / "kitchen" / "bread.txt").unlink()
+
+    assert main(["status", "--index", str(index_path)]) == 1
+    out = capsys.readouterr().out
+    assert "Changed (1):\n  garden.md" in out
+    assert "Added (1):\n  new.txt" in out
+    assert "Removed (1):\n  kitchen/bread.txt" in out
+    assert "The index is out of date." in out
+
+    assert main(["status", "--index", str(index_path), "--json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["stale"] is True
+    assert payload["changed"] == ["garden.md"]
+    assert payload["added"] == ["new.txt"]
+    assert payload["removed"] == ["kitchen/bread.txt"]
+    assert index_path.read_bytes() == before
+
+    assert main(["index", str(docs_dir), "--index", str(index_path)]) == 0
+    capsys.readouterr()
+    assert main(["status", "--index", str(index_path)]) == 0
+
+
+def test_status_reports_bad_input(
+    index_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    assert main(["status", "--index", str(tmp_path / "missing.json")]) == 2
+    assert "run 'docuquery index <dir>' first" in capsys.readouterr().err
+    assert main(["status", str(tmp_path / "nowhere"), "--index", str(index_path)]) == 2
+    assert "not a directory" in capsys.readouterr().err
+
+
+# --- eval -------------------------------------------------------------------------
+
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+
+
+def test_eval_runs_on_the_bundled_example(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    path = tmp_path / "index.json"
+    assert main(["index", str(EXAMPLES / "docs"), "--index", str(path)]) == 0
+    capsys.readouterr()
+    questions = EXAMPLES / "eval" / "qa.jsonl"
+
+    assert main(["eval", str(questions), "--index", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "8 questions, top 4 chunks each" in out
+    assert "recall@4: " in out and "MRR: " in out
+
+    assert main(["eval", str(questions), "--index", str(path), "--json", "--top-k", "2"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["top_k"] == 2 and payload["questions"] == 8
+    assert 0.8 <= payload["recall_at_k"] <= 1.0
+    assert 0.8 <= payload["mrr"] <= 1.0
+    assert all(len(result["retrieved"]) <= 2 for result in payload["results"])
+
+
+def test_eval_reports_bad_question_files(
+    index_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    questions = tmp_path / "qa.jsonl"
+    cases = {
+        '{"question": "ok", "sources": ["a.md"]}\n\nnot json\n': "qa.jsonl:3: not valid JSON",
+        '["a"]\n': "qa.jsonl:1: expected an object",
+        '{"question": " ", "sources": ["a.md"]}\n': "qa.jsonl:1: 'question'",
+        '{"question": "q", "sources": []}\n': "qa.jsonl:1: 'sources'",
+        '{"question": "q", "sources": "a.md"}\n': "qa.jsonl:1: 'sources'",
+        "\n\n": "no questions found",
+    }
+    for content, message in cases.items():
+        questions.write_text(content, encoding="utf-8")
+        assert main(["eval", str(questions), "--index", str(index_path)]) == 2
+        assert message in capsys.readouterr().err
+    assert main(["eval", str(tmp_path / "none.jsonl"), "--index", str(index_path)]) == 2
+    assert "error: " in capsys.readouterr().err
+    questions.write_text('{"question": "q", "sources": ["a.md"]}\n', encoding="utf-8")
+    assert main(["eval", str(questions), "--index", str(index_path), "--top-k", "0"]) == 2
+
+
+# --- running as a module ----------------------------------------------------------
+
+
+def test_python_dash_m_prints_the_version():
+    import subprocess
+
+    from docuquery import __version__
+
+    result = subprocess.run(
+        [sys.executable, "-m", "docuquery", "--version"],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0
+    assert result.stdout.strip() == f"docuquery {__version__}"
