@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
 from collections.abc import Sequence
@@ -17,6 +18,31 @@ from docuquery.chunking import (
     DEFAULT_OVERLAP,
     SUPPORTED_EXTENSIONS,
     validate_chunk_settings,
+)
+from docuquery.api import (
+    MODE_BM25,
+    MODE_HYBRID,
+    answer_payload,
+    eval_payload,
+    hybrid_retriever,
+    index_payload,
+    load_vectors,
+    search_payload,
+    status_payload,
+)
+from docuquery.embeddings import (
+    DEFAULT_WEIGHT,
+    EMBEDDINGS_KEY_ENV_VAR,
+    EMBEDDINGS_URL_ENV_VAR,
+    Embedder,
+    EmbeddingError,
+    VectorStore,
+    VectorStoreError,
+    VectorUpdate,
+    build_vectors,
+    index_fingerprint,
+    make_embedder,
+    vectors_path,
 )
 from docuquery.evaluate import EvalFormatError, EvalReport, evaluate, load_cases
 from docuquery.index import (
@@ -31,6 +57,7 @@ from docuquery.index import (
     update_index,
 )
 from docuquery.llm import (
+    BASE_URL_ENV_VAR,
     DEFAULT_MAX_TOKENS,
     DEFAULT_TIMEOUT,
     TIMEOUT_ENV_VAR,
@@ -39,7 +66,8 @@ from docuquery.llm import (
     LLMClient,
     LLMError,
 )
-from docuquery.qa import Answer, ask
+from docuquery.net import check_http_url
+from docuquery.qa import Answer, Retriever, ask
 
 PREVIEW_CHARS = 160
 
@@ -67,6 +95,54 @@ def escape_control(text: str, *, single_line: bool = False) -> str:
         text = _LINE_BREAK_RE.sub(_escape_match, text)
     return text
 
+
+
+def _add_embedder_options(command: argparse.ArgumentParser, *, building: bool) -> None:
+    """Add ``--embedder`` and ``--embeddings-url``, for building or for searching."""
+    command.add_argument(
+        "--embedder",
+        default=None,
+        metavar="NAME",
+        help=(
+            "also store embedding vectors for hybrid search, made by http:<model> "
+            "(an OpenAI-compatible server) or sentence-transformers:<model>"
+            if building
+            else "embedder for --hybrid (default: the one the vectors were made with)"
+        ),
+    )
+    command.add_argument(
+        "--embeddings-url",
+        default=None,
+        metavar="URL",
+        help="address of the OpenAI-compatible embeddings server for an http: embedder "
+        f"(default: ${EMBEDDINGS_URL_ENV_VAR})",
+    )
+
+
+def _add_hybrid_options(command: argparse.ArgumentParser) -> None:
+    """Add the options that turn a BM25 search into a hybrid one."""
+    command.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="combine BM25 with the embedding vectors stored by 'index --embedder'",
+    )
+    command.add_argument(
+        "--hybrid-weight",
+        type=float,
+        default=DEFAULT_WEIGHT,
+        metavar="W",
+        help="share of the vector ranking in the combined rank, 0 to 1 "
+        f"(default: {DEFAULT_WEIGHT})",
+    )
+    command.add_argument(
+        "--min-similarity",
+        type=float,
+        default=None,
+        metavar="COSINE",
+        help="with --hybrid, leave chunks with a lower cosine similarity out of the "
+        "vector ranking",
+    )
+    _add_embedder_options(command, building=False)
 
 
 def _add_retrieval_options(command: argparse.ArgumentParser) -> None:
@@ -97,6 +173,7 @@ def _add_retrieval_options(command: argparse.ArgumentParser) -> None:
         metavar="SCORE",
         help="leave out chunks with a lower BM25 score",
     )
+    _add_hybrid_options(command)
     command.add_argument("--json", action="store_true", help="print the result as JSON")
 
 
@@ -140,6 +217,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="replace the file at --index even if it is not a docuquery index",
     )
+    _add_embedder_options(index_cmd, building=True)
+    index_cmd.add_argument("--json", action="store_true", help="print the result as JSON")
 
     status_cmd = commands.add_parser(
         "status", help="list the files that changed since the index was built"
@@ -187,6 +266,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="how long to wait for --llm anthropic (default: "
         f"${TIMEOUT_ENV_VAR}, or {DEFAULT_TIMEOUT:g})",
     )
+    ask_cmd.add_argument(
+        "--base-url",
+        default=None,
+        metavar="URL",
+        help="address of the Messages API server for --llm anthropic, such as a local "
+        f"gateway (default: ${BASE_URL_ENV_VAR}, or Anthropic's own)",
+    )
 
     eval_cmd = commands.add_parser(
         "eval", help="measure retrieval quality against questions with known sources"
@@ -213,13 +299,16 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SCORE",
         help="leave out chunks with a lower BM25 score",
     )
+    _add_hybrid_options(eval_cmd)
     eval_cmd.add_argument("--json", action="store_true", help="print the result as JSON")
     return parser
 
 
 def _make_client(args: argparse.Namespace) -> LLMClient:
     if args.llm == "anthropic":
-        return AnthropicClient(max_tokens=args.max_tokens, timeout=args.timeout)
+        return AnthropicClient(
+            max_tokens=args.max_tokens, timeout=args.timeout, base_url=args.base_url
+        )
     return ExtractiveClient()
 
 
@@ -328,11 +417,18 @@ def format_eval(report: EvalReport) -> str:
 
 
 def _print_json(data: Any) -> None:
-    """Print ``data`` as JSON, escaping characters the output cannot encode."""
-    text = json.dumps(data, indent=2, ensure_ascii=False)
+    """Print ``data`` as JSON that a program reading the output can always decode.
+
+    The text is written as it is only when stdout is UTF-8. With any other
+    encoding (a pipe on Windows uses the ANSI code page) every non-ASCII
+    character is written as a JSON escape, so the bytes mean the same in
+    whatever encoding the reader assumes.
+    """
+    encoding = (getattr(sys.stdout, "encoding", None) or "").lower().replace("_", "-")
+    text = json.dumps(data, indent=2, ensure_ascii=encoding not in ("utf-8", "utf8"))
     try:
-        text.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
-    except UnicodeEncodeError:
+        text.encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate, from a file name that is not valid Unicode
         text = json.dumps(data, indent=2)
     print(text)
 
@@ -358,6 +454,11 @@ def _is_document_path(index_path: Path, directory: Path) -> bool:
     )
 
 
+def _note(args: argparse.Namespace, message: str) -> None:
+    """Print a progress line: to stdout, or to stderr when stdout carries JSON."""
+    print(message, file=sys.stderr if args.json else sys.stdout)
+
+
 def _load_previous(args: argparse.Namespace) -> DocIndex | None:
     """Load the index to update, or explain why all files are chunked again."""
     if args.rebuild:
@@ -367,22 +468,21 @@ def _load_previous(args: argparse.Namespace) -> DocIndex | None:
     except FileNotFoundError:
         return None
     except IndexFormatError as exc:
-        print(f"Existing index cannot be reused: {exc}. Rebuilding it.")
+        _note(args, f"Existing index cannot be reused: {exc}. Rebuilding it.")
         return None
     old, new = (previous.chunk_size, previous.overlap), (args.chunk_size, args.overlap)
     if old != new:
-        print(
+        _note(
+            args,
             "Existing index cannot be reused: it was built with "
-            f"--chunk-size {old[0]} --overlap {old[1]}. Rebuilding it."
+            f"--chunk-size {old[0]} --overlap {old[1]}. Rebuilding it.",
         )
         return None
     return previous
 
 
-def _print_update(update: IndexUpdate, index_path: Path) -> None:
+def _print_update(update: IndexUpdate, index_path: Path, vectors: VectorUpdate | None) -> None:
     index = update.index
-    for source in update.undecodable:
-        _warn(f"{source} is not valid UTF-8; the invalid bytes were replaced")
     print(
         f"Indexed {len(index.sources)} files into {len(index.chunks)} chunks "
         f"({len(index.bm25.postings)} distinct terms)."
@@ -393,6 +493,34 @@ def _print_update(update: IndexUpdate, index_path: Path) -> None:
             f"{len(update.removed)} removed, {len(update.unchanged)} unchanged."
         )
     print(f"Index written to {index_path.as_posix()}")
+    if vectors is not None:
+        store = vectors.store
+        print(
+            f"Vectors written to {vectors_path(index_path).as_posix()} "
+            f"({_line(store.embedder)}, {store.dimension} dimensions, "
+            f"{vectors.embedded} embedded, {vectors.reused} reused)"
+        )
+
+
+def _embeddings_url(args: argparse.Namespace) -> str | None:
+    return args.embeddings_url or os.environ.get(EMBEDDINGS_URL_ENV_VAR, "").strip() or None
+
+
+def _embedder(name: str, args: argparse.Namespace) -> Embedder:
+    """Create the embedder ``name`` from the options and the environment."""
+    return make_embedder(
+        name,
+        url=_embeddings_url(args),
+        api_key=os.environ.get(EMBEDDINGS_KEY_ENV_VAR) or None,
+    )
+
+
+def _old_vectors(args: argparse.Namespace) -> VectorStore | None:
+    """Load the vectors beside the index, or None if there are none that can be read."""
+    try:
+        return VectorStore.load(vectors_path(args.index_path))
+    except (OSError, VectorStoreError):
+        return None
 
 
 def _run_index(args: argparse.Namespace) -> int:
@@ -408,10 +536,15 @@ def _run_index(args: argparse.Namespace) -> int:
             "choose another --index path, or pass --force to replace the file"
         )
         return 2
+    if args.embeddings_url is not None and args.embedder is None:
+        _error("--embeddings-url needs --embedder, for example --embedder http:<model>")
+        return 2
+    vectors: VectorUpdate | None = None
     try:
         validate_chunk_settings(args.chunk_size, args.overlap)
         if not args.directory.is_dir():
             raise NotADirectoryError(f"not a directory: {args.directory.as_posix()}")
+        embedder = None if args.embedder is None else _embedder(args.embedder, args)
         update = update_index(
             args.directory,
             _load_previous(args),
@@ -419,6 +552,8 @@ def _run_index(args: argparse.Namespace) -> int:
             overlap=args.overlap,
         )
         _warn_skipped(update.skipped)
+        for source in update.undecodable:
+            _warn(f"{source} is not valid UTF-8; the invalid bytes were replaced")
         if not update.index.chunks:
             _error(f"no .txt or .md content found under {args.directory.as_posix()}")
             if args.index_path.exists():
@@ -427,12 +562,32 @@ def _run_index(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                 )
             return 1
+        stale = _old_vectors(args)
+        if embedder is not None:
+            vectors = build_vectors(
+                update.index, embedder, None if args.rebuild else stale
+            )
         update.index.save(args.index_path)
+        if vectors is not None:
+            vectors.store.save(vectors_path(args.index_path))
+        elif stale is not None and stale.fingerprint != index_fingerprint(update.index):
+            _warn(
+                f"the vectors in {vectors_path(args.index_path).as_posix()} no longer match "
+                f"the index; run 'docuquery index {args.directory.as_posix()} --embedder "
+                f"{stale.embedder}' before the next --hybrid search"
+            )
+    except EmbeddingError as exc:
+        _error(exc)
+        print("Nothing was written.", file=sys.stderr)
+        return 1
     except (OSError, ValueError) as exc:
         _error(exc)
         return 2
-    _print_update(update, args.index_path)
-    return 0
+    if args.json:
+        _print_json(index_payload(update, args.index_path, vectors))
+    else:
+        _print_update(update, args.index_path, vectors)
+    return 3 if update.skipped else 0
 
 
 def _load_for_query(args: argparse.Namespace) -> DocIndex | None:
@@ -461,15 +616,82 @@ def _load_for_query(args: argparse.Namespace) -> DocIndex | None:
     return None
 
 
+class _Failure(Exception):
+    """An error that was already explained to the user; carries the exit code."""
+
+    def __init__(self, code: int) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def _make_retriever(args: argparse.Namespace, index: DocIndex) -> Retriever | None:
+    """Return the hybrid search the options ask for, or None for plain BM25.
+
+    Raises:
+        _Failure: after printing the error. Code 2 for options and vectors
+            that cannot be used, 1 when the embedder itself cannot be set up.
+    """
+    if not args.hybrid:
+        given = [
+            option
+            for option, used in (
+                ("--hybrid-weight", args.hybrid_weight != DEFAULT_WEIGHT),
+                ("--min-similarity", args.min_similarity is not None),
+                ("--embedder", args.embedder is not None),
+                ("--embeddings-url", args.embeddings_url is not None),
+            )
+            if used
+        ]
+        if given:
+            _error(f"{given[0]} only has an effect together with --hybrid")
+            raise _Failure(2)
+        return None
+    if not (math.isfinite(args.hybrid_weight) and 0.0 <= args.hybrid_weight <= 1.0):
+        _error("--hybrid-weight must be a number between 0 and 1")
+        raise _Failure(2)
+    if args.min_similarity is not None and not math.isfinite(args.min_similarity):
+        _error("--min-similarity must be a number")
+        raise _Failure(2)
+    try:
+        store = load_vectors(args.index_path, index, args.embedder)
+        embedder = _embedder(store.embedder, args)
+    except EmbeddingError as exc:
+        _error(exc)
+        raise _Failure(1) from None
+    except (OSError, ValueError) as exc:
+        _error(exc)
+        raise _Failure(2) from None
+    return hybrid_retriever(
+        index,
+        store,
+        embedder,
+        sources=getattr(args, "sources", ()),
+        min_score=args.min_score,
+        min_similarity=args.min_similarity,
+        weight=args.hybrid_weight,
+    )
+
+
 def _run_search(args: argparse.Namespace) -> int:
     index = _load_for_query(args)
     if index is None:
         return 2
-    hits = index.search(
-        args.query, top_k=args.top_k, sources=args.sources, min_score=args.min_score
-    )
+    try:
+        retriever = _make_retriever(args, index)
+        if retriever is None:
+            hits = index.search(
+                args.query, top_k=args.top_k, sources=args.sources, min_score=args.min_score
+            )
+        else:
+            hits = retriever(args.query, args.top_k)
+    except _Failure as failure:
+        return failure.code
+    except EmbeddingError as exc:
+        _error(exc)
+        return 1
     if args.json:
-        _print_json({"query": args.query, "results": [hit.to_dict() for hit in hits]})
+        mode = MODE_BM25 if retriever is None else MODE_HYBRID
+        _print_json(search_payload(args.query, hits, mode))
     else:
         print(format_hits(args.query, hits))
     return 0
@@ -482,10 +704,17 @@ def _run_ask(args: argparse.Namespace) -> int:
     if args.timeout is not None and not (math.isfinite(args.timeout) and args.timeout > 0):
         _error("--timeout must be a positive number of seconds")
         return 2
+    if args.base_url is not None:
+        try:
+            check_http_url(args.base_url, "--base-url")
+        except ValueError as exc:
+            _error(exc)
+            return 2
     index = _load_for_query(args)
     if index is None:
         return 2
     try:
+        retriever = _make_retriever(args, index)
         client = _make_client(args)
         answer = ask(
             index,
@@ -494,13 +723,17 @@ def _run_ask(args: argparse.Namespace) -> int:
             top_k=args.top_k,
             sources=args.sources,
             min_score=args.min_score,
+            retriever=retriever,
+            mode=MODE_BM25 if retriever is None else MODE_HYBRID,
         )
-    except LLMError as exc:
+    except _Failure as failure:
+        return failure.code
+    except (LLMError, EmbeddingError) as exc:
         _error(exc)
         return 1
 
     if args.json:
-        _print_json(answer.to_dict())
+        _print_json(answer_payload(answer))
     else:
         print(format_answer(answer))
     usage = getattr(client, "last_usage", None)
@@ -535,9 +768,7 @@ def _run_status(args: argparse.Namespace) -> int:
         return 2
     _warn_skipped(status.skipped)
     if args.json:
-        payload = {"index": args.index_path.as_posix(), "root": root.as_posix()}
-        payload["built_at"] = index.built_at
-        _print_json({**payload, **status.to_dict()})
+        _print_json(status_payload(status, index, args.index_path, root))
     else:
         print(format_status(status, index, args.index_path, root))
     return 1 if status.stale else 0
@@ -559,9 +790,18 @@ def _run_eval(args: argparse.Namespace) -> int:
                     f"{args.questions.as_posix()}:{case.line}: expected source {source} "
                     "is not in the index, so it can never be retrieved"
                 )
-    report = evaluate(index, cases, top_k=args.top_k, min_score=args.min_score)
+    try:
+        retriever = _make_retriever(args, index)
+        report = evaluate(
+            index, cases, top_k=args.top_k, min_score=args.min_score, retriever=retriever
+        )
+    except _Failure as failure:
+        return failure.code
+    except EmbeddingError as exc:
+        _error(exc)
+        return 1
     if args.json:
-        _print_json(report.to_dict())
+        _print_json(eval_payload(report, MODE_BM25 if retriever is None else MODE_HYBRID))
     else:
         print(format_eval(report))
     return 0

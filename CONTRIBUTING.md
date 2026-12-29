@@ -15,8 +15,10 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-Nothing needs an API key or the network. The `anthropic` extra is not needed
-for the tests: the adapter is only ever run against a stub.
+Nothing needs an API key or the network. The `dev` extra installs the
+`anthropic` SDK so that the base URL tests can run it against a stub server on
+`127.0.0.1`; without the SDK those tests are skipped. The `embeddings` extra is
+never needed: the tests use a fake embedder and must not load a model.
 
 ## The checks
 
@@ -36,8 +38,9 @@ python -m build && twine check dist/*
   run it against the unfixed code, see it fail for the right reason, then fix.
   Say in the pull request that you did.
 - **No new runtime dependencies.** The program uses only the standard library.
-  The `anthropic` SDK stays optional.
-- **No test may use the network** or call a model.
+  The `anthropic` SDK and `sentence-transformers` stay optional.
+- **No test may use the network** beyond `127.0.0.1`, call a model or download
+  one.
 - **Sample data is synthetic.** Do not add real documents, names or addresses
   to `examples/` or to tests.
 - **Think about Windows.** Pass `encoding="utf-8"` to every `open` and

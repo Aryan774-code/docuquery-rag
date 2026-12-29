@@ -1,7 +1,8 @@
 # Reference
 
-Every command, option, setting and exit code of docuquery 0.3.0, followed by
-the rules for chunks, terms and scores. A test fails when a command line
+Every command, option, setting and exit code of docuquery 0.4.0, followed by
+the rules for chunks, terms and scores. The JSON output and the exit codes are
+a contract for other programs; [integration.md](integration.md) has every key. A test fails when a command line
 option exists that this page does not mention.
 
 ```
@@ -29,6 +30,9 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
 | `--overlap N` | `30` | Maximum words shared by neighbouring chunks. Must be less than `--chunk-size`. |
 | `--rebuild` | off | Chunk every file again instead of reusing unchanged ones. |
 | `--force` | off | Replace the file at `--index` even if it is not a docuquery index. |
+| `--embedder NAME` | none | Also store embedding vectors for hybrid search: `http:<model>` or `sentence-transformers:<model>`. See [Hybrid search](#hybrid-search). |
+| `--embeddings-url URL` | `DOCUQUERY_EMBEDDINGS_URL` | Address of the OpenAI-compatible embeddings server, for an `http:` embedder. |
+| `--json` | off | Print the result as JSON; progress lines then go to stderr. |
 
 - Stored chunks are reused only if the existing index has the same
   `--chunk-size` and `--overlap` and the same index format. Otherwise all files
@@ -38,7 +42,8 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
 - `--index` may not be a `.txt` or `.md` path inside `directory`.
 - A file that cannot be read, or a symbolic link that leads outside
   `directory`, is left out with a warning. A file that is not valid UTF-8 is
-  indexed with the invalid bytes replaced, also with a warning.
+  indexed with the invalid bytes replaced, also with a warning. When a file
+  was left out the index is still written and the exit code is 3.
 
 ### `docuquery status [directory]`
 
@@ -49,7 +54,7 @@ removed since the index was built. Writes nothing.
 | --- | --- | --- |
 | `directory` | the folder given to `index` | Folder to compare with. |
 | `--index PATH` | `.docuquery/index.json` | Index file to read. |
-| `--json` | off | Print the result as JSON: `index`, `root`, `built_at`, `stale`, `changed`, `added`, `removed`, `unchanged` (a count) and `skipped`. |
+| `--json` | off | Print the result as JSON: `schema_version`, `index`, `root`, `built_at`, `stale`, `changed`, `added`, `removed`, `unchanged` (a count) and `skipped`. |
 
 The folder stored in the index is the one given to `index`, as it was typed.
 If that was a relative path, run `status` from the same place or pass the
@@ -67,7 +72,12 @@ best first. Does not answer.
 | `--top-k N` | `4` | Number of chunks to retrieve. |
 | `--source GLOB` | all files | Only use chunks from files matching this pattern. Can be given more than once. |
 | `--min-score SCORE` | none | Leave out chunks with a lower BM25 score. |
-| `--json` | off | Print the result as JSON. Each result has `rank`, `score`, `citation`, `chunk_id`, `source`, `start_line`, `end_line`, `heading` and the full `text`. |
+| `--hybrid` | off | Combine BM25 with the stored embedding vectors. See [Hybrid search](#hybrid-search). |
+| `--hybrid-weight W` | `0.5` | With `--hybrid`: the share of the vector ranking in the combined rank, 0 to 1. |
+| `--min-similarity COSINE` | none | With `--hybrid`: leave chunks with a lower cosine similarity out of the vector ranking. |
+| `--embedder NAME` | the one the vectors were made with | With `--hybrid`: the embedder to use. Another name than the stored one is an error. |
+| `--embeddings-url URL` | `DOCUQUERY_EMBEDDINGS_URL` | With `--hybrid`: address of the embeddings server, for an `http:` embedder. |
+| `--json` | off | Print the result as JSON: `schema_version`, `query`, `mode` and `results`. Each result has `rank`, `score`, `citation`, `chunk_id`, `source`, `start_line`, `end_line`, `heading` and the full `text`. |
 
 - `--source` patterns are matched against the file's path inside the document
   folder, with `/` between folders, on every platform. `*` also matches `/`,
@@ -92,10 +102,17 @@ nothing is retrieved, no answerer is called and the answer is
 | `--llm NAME` | `extractive` | `extractive` (offline) or `anthropic`. |
 | `--max-tokens N` | `4096` | Longest reply to accept from `--llm anthropic`. |
 | `--timeout SECONDS` | `DOCUQUERY_TIMEOUT`, or 120 | How long to wait for `--llm anthropic`. |
-| `--json` | off | Print the result as JSON: `question`, `answer`, `client`, `truncated`, `stop_reason` and `sources` (as for `search`). |
+| `--base-url URL` | `ANTHROPIC_BASE_URL`, or Anthropic's own | Address of the Messages API server for `--llm anthropic`, such as a local gateway. |
+| `--hybrid` | off | Combine BM25 with the stored embedding vectors. As for `search`. |
+| `--hybrid-weight W` | `0.5` | With `--hybrid`: the share of the vector ranking in the combined rank, 0 to 1. |
+| `--min-similarity COSINE` | none | With `--hybrid`: leave chunks with a lower cosine similarity out of the vector ranking. |
+| `--embedder NAME` | the one the vectors were made with | With `--hybrid`: the embedder to use. Another name than the stored one is an error. |
+| `--embeddings-url URL` | `DOCUQUERY_EMBEDDINGS_URL` | With `--hybrid`: address of the embeddings server, for an `http:` embedder. |
+| `--json` | off | Print the result as JSON: `schema_version`, `question`, `answer`, `client`, `truncated`, `stop_reason`, `usage`, `mode`, `sources` (as for `search`) and `cited` (the sources the answer cites). |
 
-`--max-tokens` and `--timeout` must be positive. They are checked even when
-the extractive answerer is used, which ignores them.
+`--max-tokens` and `--timeout` must be positive and `--base-url` must be an
+`http://` or `https://` address. They are checked even when the extractive
+answerer is used, which ignores them.
 
 ### `docuquery eval <questions>`
 
@@ -110,34 +127,43 @@ measures.
 | `--index PATH` | `.docuquery/index.json` | Index file to read. |
 | `--top-k N` | `4` | Number of chunks to retrieve per question. |
 | `--min-score SCORE` | none | Leave out chunks with a lower BM25 score. |
-| `--json` | off | Print the result as JSON: `top_k`, `questions`, `answerable`, `recall_at_k`, `recall_at`, `mrr`, `no_answer`, `by_kind` (if the file has kinds) and `results`. |
+| `--hybrid` | off | Combine BM25 with the stored embedding vectors. This is how to measure an embedder on your own questions. |
+| `--hybrid-weight W` | `0.5` | With `--hybrid`: the share of the vector ranking in the combined rank, 0 to 1. |
+| `--min-similarity COSINE` | none | With `--hybrid`: leave chunks with a lower cosine similarity out of the vector ranking. |
+| `--embedder NAME` | the one the vectors were made with | With `--hybrid`: the embedder to use. Another name than the stored one is an error. |
+| `--embeddings-url URL` | `DOCUQUERY_EMBEDDINGS_URL` | With `--hybrid`: address of the embeddings server, for an `http:` embedder. |
+| `--json` | off | Print the result as JSON: `schema_version`, `mode`, `top_k`, `questions`, `answerable`, `recall_at_k`, `recall_at`, `mrr`, `no_answer`, `by_kind` (if the file has kinds) and `results`. |
 
 An expected source that is not in the index gets a warning, because it can
 never be retrieved; this is usually a typing mistake in the question file.
 
 ## Exit codes
 
-| Command | 0 | 1 | 2 |
-| --- | --- | --- | --- |
-| `index` | Index written. | No `.txt` or `.md` content found; an existing index is left unchanged. | Bad option value, folder missing, `--index` refused, or the file could not be written. |
-| `status` | The index is current. | The index is out of date. | The index or the folder could not be read. |
-| `search` | Always, also with no results. | | Bad option value, or the index could not be read. |
-| `ask` | An answer was printed, also "no passage matches" and a cut-off reply. | The answerer failed: no API key, SDK not installed, bad `DOCUQUERY_TIMEOUT`, request error, refusal, or an empty reply. | Bad option value, or the index could not be read. |
-| `eval` | The scores were printed, whatever they are. | | Bad option value, or the index or the question file could not be read. |
+| Command | 0 | 1 | 2 | 3 |
+| --- | --- | --- | --- | --- |
+| `index` | Index written. | No `.txt` or `.md` content found, or the embedder failed; nothing is written and an existing index is left unchanged. | Bad option value, folder missing, `--index` refused, or the file could not be written. | Index written, but at least one file was left out (unreadable, or a link out of the folder). |
+| `status` | The index is current. | The index is out of date. | The index or the folder could not be read. | |
+| `search` | Always, also with no results. | With `--hybrid`: the embeddings server failed. | Bad option value, the index could not be read, or `--hybrid` without vectors that fit. | |
+| `ask` | An answer was printed, also "no passage matches" and a cut-off reply. | The answerer failed: no API key, SDK not installed, bad `DOCUQUERY_TIMEOUT` or `ANTHROPIC_BASE_URL`, request error, refusal, or an empty reply. With `--hybrid`: the embeddings server failed. | Bad option value, the index could not be read, or `--hybrid` without vectors that fit. | |
+| `eval` | The scores were printed, whatever they are. | With `--hybrid`: the embeddings server failed. | Bad option value, the index or the question file could not be read, or `--hybrid` without vectors that fit. | |
 
 An unknown command or option is reported by the argument parser, which also
-exits with 2.
+exits with 2. In short: 0 success, 1 the command ran and the outcome is
+negative, 2 bad usage or bad input, 3 a partial result.
 
 ## Settings
 
-There is no configuration file. Three environment variables are read, all only
-for `--llm anthropic`:
+There is no configuration file. Six environment variables are read. Four are
+only for `--llm anthropic`, two only for an `http:` embedder:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `ANTHROPIC_API_KEY` | none | The API key. If it is missing the command stops with an error; no other credential is tried. |
+| `ANTHROPIC_BASE_URL` | Anthropic's own address | Where the Messages API request is sent. `--base-url` takes precedence. The key goes to this address only. |
 | `DOCUQUERY_MODEL` | `claude-sonnet-5-6` | The model to ask. |
 | `DOCUQUERY_TIMEOUT` | `120` | Seconds to wait for the reply. `--timeout` takes precedence. |
+| `DOCUQUERY_EMBEDDINGS_URL` | none | Address of the OpenAI-compatible embeddings server. `--embeddings-url` takes precedence. It is only used when `--embedder` or `--hybrid` is given. |
+| `DOCUQUERY_EMBEDDINGS_API_KEY` | none | Sent to the embeddings server as `Authorization: Bearer`, if set. A local server such as Ollama needs none. |
 
 ## Output
 
@@ -147,8 +173,11 @@ for `--llm anthropic`:
   are shown as escapes such as `\x1b`, so a document cannot change terminal
   colours, move the cursor or set the window title. `--json` output contains
   the text unchanged, in JSON's own escaping.
-- Characters the console cannot encode are replaced in text output and written
-  as JSON escapes with `--json`.
+- With `--json`, stdout carries one JSON object and nothing else, and nothing
+  at all when the command fails.
+- Characters the console cannot encode are replaced in text output. `--json`
+  output is UTF-8 when stdout is UTF-8; with any other encoding all non-ASCII
+  characters are written as JSON escapes.
 
 ## Using Claude for the answer
 
@@ -159,7 +188,12 @@ docuquery ask "How long does a rollback take?" --llm anthropic
 ```
 
 - Each question is one Messages API request. The token usage reported by the
-  API is printed to stderr after the answer.
+  API is printed to stderr after the answer and is in the `--json` output.
+- The request goes to `--base-url`, then `ANTHROPIC_BASE_URL`, then the SDK's
+  default address. Any server that speaks the Messages format works, such as a
+  local gateway. The key is sent to that address only; a redirect is not
+  followed and fails the request. A key that a server echoes back in an error
+  is replaced by `***` before the error is printed.
 - Retrieval still happens locally. Only the question and the retrieved chunks,
   with their file names, line ranges and headings, are sent.
 - Each chunk is sent inside its own tag, and the tag names carry a random
@@ -171,6 +205,60 @@ docuquery ask "How long does a rollback take?" --llm anthropic
 - If the reply reaches `--max-tokens` before it is finished, the partial answer
   is still printed, a warning goes to stderr, and `--json` output has
   `"truncated": true` and `"stop_reason": "max_tokens"`.
+
+## Hybrid search
+
+Off by default. BM25 only finds passages that share a word with the query. A
+hybrid search also ranks every chunk by the similarity of its embedding vector
+to the query's and combines the two rankings.
+
+```bash
+# vectors from any OpenAI-compatible server, for example Ollama on this machine
+docuquery index docs --embedder http:nomic-embed-text --embeddings-url http://127.0.0.1:11434
+docuquery search "can I undo a release" --hybrid --embeddings-url http://127.0.0.1:11434
+```
+
+- **Embedders.** `http:<model>` sends `POST /v1/embeddings` with
+  `{"model": ..., "input": [texts]}` to the address in `--embeddings-url`, in
+  batches of 32, using only the standard library. The address may be the
+  server (`http://127.0.0.1:11434`), its `/v1` path or the full
+  `/v1/embeddings` path. `sentence-transformers:<model>` runs a model on this
+  machine through the `sentence-transformers` package, which is not installed
+  by default: `pip install "docuquery-rag[embeddings]"`. That package downloads
+  the model the first time it is named; docuquery downloads nothing itself.
+- **What is embedded.** Each chunk's heading path and text, and the query as
+  typed. No prefix such as `query:` is added.
+- **Where vectors live.** In `index.vectors.json` beside the index
+  (`.docuquery/index.vectors.json` by default), with the embedder's name, the
+  vector length and a fingerprint of the index. The key and the address are
+  not stored. Running `index --embedder` again only embeds chunks whose text
+  changed; `--rebuild` embeds all of them.
+- **Mismatches are errors, never silent.** `--hybrid` stops with exit code 2
+  when there are no vectors, when they were made by another embedder than the
+  one named, or when the index was rebuilt after them (`index` without
+  `--embedder` warns when it leaves vectors behind that no longer fit). A
+  query vector of another length than the stored ones stops with exit code 1.
+  Each message names the command that makes fitting vectors.
+- **Ranking.** Reciprocal rank fusion with a weight `w` (`--hybrid-weight`,
+  default 0.5) and `K = 60`:
+
+  ```
+  score = (1 - w) * (K + 1) / (K + bm25_rank) + w * (K + 1) / (K + vector_rank)
+  ```
+
+  A missing rank adds nothing. The factor `K + 1` only scales the score so
+  that a chunk that is first in both rankings scores 1. `w = 0` gives the BM25
+  order and `w = 1` the vector order.
+- **Filters.** `--source` applies to both rankings. `--min-score` removes
+  chunks from the BM25 ranking only, `--min-similarity` from the vector
+  ranking only.
+- **Every chunk has a vector rank.** Unless `--min-similarity` is given, a
+  hybrid search returns `--top-k` chunks for any query, also one the documents
+  have nothing to say about.
+- **Cost.** One request to the embedder per query, and one pass over all
+  vectors in plain Python. Fine for a few thousand chunks.
+- **Not measured.** See [evaluation.md](evaluation.md#hybrid-search): the test
+  suite only uses a fake embedder, so there is no quality number for this mode.
 
 ## How documents become chunks and terms
 
@@ -238,11 +326,20 @@ One JSON file with `format_version` (4 in this version), the folder, the chunk
 settings, the time it was built, the SHA-256 of every file, the chunks and the
 BM25 postings. A file with another format version, missing fields or
 impossible values (a chunk path that leaves the folder, a negative line
-number, `k1: NaN`) is refused.
+number, `k1: NaN`) is refused. The index file is the same as in 0.3.0; the
+vectors of a hybrid search are a second file with its own `vectors_format`
+(1 in this version).
 
 ## Python interface
 
-The modules can be used directly. The main entry points:
+Three functions return what the commands print with `--json`; they are
+described in [integration.md](integration.md#from-python):
+
+```python
+from docuquery import answer_question, index_documents, search_documents
+```
+
+The modules underneath can be used directly as well:
 
 ```python
 from pathlib import Path
@@ -258,4 +355,6 @@ answer = ask(index, "Where are the logs stored?", ExtractiveClient())
 ```
 
 Any object with a `name` and an `answer(question, contexts) -> str` method can
-take the place of `ExtractiveClient`.
+take the place of `ExtractiveClient`, and any object with a `name` and an
+`embed(texts) -> list of vectors` method can be an embedder
+(`docuquery.embeddings.build_vectors` and `hybrid_search`).

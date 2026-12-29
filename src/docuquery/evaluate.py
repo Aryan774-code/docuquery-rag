@@ -18,11 +18,12 @@ Only retrieval is measured. No answer is generated and no model is called.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from docuquery.index import DocIndex
+from docuquery.index import DocIndex, RetrievedChunk
 
 
 class EvalFormatError(ValueError):
@@ -230,13 +231,19 @@ def load_cases(path: Path) -> list[EvalCase]:
 
 
 def evaluate(
-    index: DocIndex, cases: list[EvalCase], top_k: int = 4, *, min_score: float | None = None
+    index: DocIndex,
+    cases: list[EvalCase],
+    top_k: int = 4,
+    *,
+    min_score: float | None = None,
+    retriever: Callable[[str, int], list[RetrievedChunk]] | None = None,
 ) -> EvalReport:
     """Search ``index`` for every question and score the results.
 
     ``min_score`` drops chunks with a lower BM25 score, as in
     :meth:`DocIndex.search`. It is what lets a question without an answer come
-    back empty.
+    back empty. ``retriever``, if given, does the search instead, as
+    ``(question, top_k) -> hits``; this is how a hybrid search is measured.
 
     Raises:
         ValueError: if ``cases`` is empty or ``top_k`` is not positive.
@@ -247,7 +254,10 @@ def evaluate(
         raise ValueError("top_k must be a positive integer")
     results = []
     for case in cases:
-        hits = index.search(case.question, top_k=top_k, min_score=min_score)
+        if retriever is not None:
+            hits = retriever(case.question, top_k)
+        else:
+            hits = index.search(case.question, top_k=top_k, min_score=min_score)
         retrieved = tuple(hit.chunk.source for hit in hits)
         expected = set(case.expected)
         first_rank = next(

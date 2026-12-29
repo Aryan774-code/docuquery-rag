@@ -172,7 +172,8 @@ def test_unreadable_documents_are_skipped_with_a_warning(
 
     monkeypatch.setattr(Path, "read_bytes", deny_garden)
     path = tmp_path / "index.json"
-    assert main(["index", str(docs_dir), "--index", str(path)]) == 0
+    # 3 is the "partial result" exit code: the index was written without the skipped file.
+    assert main(["index", str(docs_dir), "--index", str(path)]) == 3
     captured = capsys.readouterr()
     assert "warning: skipped garden.md: it cannot be read (Permission denied)" in captured.err
     assert "Indexed 1 files" in captured.out
@@ -271,7 +272,7 @@ def test_links_out_of_the_document_folder_are_skipped_with_a_warning(
     _symlink(docs_dir / "alias.md", docs_dir / "garden.md")
 
     path = tmp_path / "index.json"
-    assert main(["index", str(docs_dir), "--index", str(path)]) == 0
+    assert main(["index", str(docs_dir), "--index", str(path)]) == 3
     err = capsys.readouterr().err
     assert "warning: skipped leak.md: it resolves to a file outside the document folder" in err
     index = DocIndex.load(path)

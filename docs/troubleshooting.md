@@ -51,7 +51,7 @@ mistyped `--index`. If the file really is an old index that got damaged
 
 The index was written by another version of docuquery. Stored chunks are only
 valid for the version that made them, so build the index again:
-`docuquery index <dir>`. Version 0.3.0 uses format 4; indexes from 0.2.0 are
+`docuquery index <dir>`. Versions 0.3.0 and 0.4.0 use format 4; indexes from 0.2.0 are
 rebuilt automatically the first time you run `index`.
 
 ## "No indexed passage matches the question."
@@ -129,6 +129,36 @@ followed. Copy the file into the folder if you want it indexed.
 Both only concern `--llm anthropic`. Install the extra with
 `pip install -e ".[anthropic]"` and set `ANTHROPIC_API_KEY` in the environment.
 Everything else works without them.
+
+## "no vectors at ...", "the vectors are out of date" or "made with the embedder ..."
+
+`--hybrid` needs vectors that were made for the current index by the embedder
+you are searching with. Each message names the command that makes them:
+`docuquery index <dir> --embedder <name>`, with the same `--embeddings-url`.
+Run it after every `docuquery index` that changed the documents; `index`
+without `--embedder` does not update vectors and warns when it leaves stale
+ones behind. Search without `--hybrid` is never affected.
+
+## "the embeddings server at ... could not be reached" or "answered HTTP ..."
+
+The address in `--embeddings-url` or `DOCUQUERY_EMBEDDINGS_URL` is wrong, the
+server is not running, or it does not serve `POST /v1/embeddings`. The address
+may be the server itself, its `/v1` path or the full path. A redirect counts
+as a failure, because following it would send your key to another address.
+"did not answer with JSON" usually means the address points at a web page.
+
+## "Anthropic request failed" after setting `--base-url` or `ANTHROPIC_BASE_URL`
+
+The request went to the address you configured, not to Anthropic. Check that
+the server is running, that it serves `POST /v1/messages`, and that
+`ANTHROPIC_API_KEY` holds the key that server expects. Remember that
+`ANTHROPIC_BASE_URL` is read from the environment even when you did not mean
+to set it for docuquery; `--base-url` overrides it.
+
+## `index` exits with 3
+
+The index was written, but at least one file was left out. The warnings on
+stderr, and `skipped` in `--json` output, say which and why.
 
 ## "warning: the answer was cut off at the limit of ... tokens"
 

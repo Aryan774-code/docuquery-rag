@@ -1,5 +1,66 @@
 # Changelog
 
+## 0.4.0 - 2026-12-29
+
+Nothing changes for an installation without extras and without the new
+options, apart from the three items under "Changed". The index file format is
+still version 4, so indexes written by 0.3.0 keep working.
+
+### Added
+
+- **A documented machine contract.** `docs/integration.md` lists the JSON
+  object each command prints with `--json`, with real output, and the exit
+  codes. Every object now has `schema_version` (1). These shapes and codes do
+  not change inside 0.4.x.
+- `index --json`.
+- `search --json`, `ask --json` and `eval --json` have a `mode` (`bm25` or
+  `hybrid`). `ask --json` also has `usage` (the token counts of
+  `--llm anthropic`, else null) and `cited`, the sources whose number the
+  answer cites.
+- Three Python functions that return the same objects as the commands:
+  `from docuquery import index_documents, search_documents, answer_question`.
+- **A base URL for the Claude adapter.** `ask --base-url URL`, or the
+  `ANTHROPIC_BASE_URL` environment variable, sends the Messages API request to
+  another server that speaks the same format, such as a local gateway. The key
+  is sent to that address only.
+- **Hybrid search, off by default.** `index --embedder NAME` stores an
+  embedding vector for every chunk in `index.vectors.json` beside the index,
+  and `--hybrid` on `search`, `ask` and `eval` combines the BM25 ranking and
+  the vector ranking by weighted reciprocal rank fusion (`--hybrid-weight`,
+  default 0.5; `--min-similarity`). Two embedders are built in:
+  `http:<model>` for any OpenAI-compatible `/v1/embeddings` server
+  (`--embeddings-url` or `DOCUQUERY_EMBEDDINGS_URL`, optional
+  `DOCUQUERY_EMBEDDINGS_API_KEY`), using only the standard library, and
+  `sentence-transformers:<model>` with the new optional `embeddings` extra.
+  Vectors are tied to the embedder's name, the vector length and the index
+  they were made for; anything that does not fit is an error that names the
+  command to rebuild them. **The retrieval quality of this mode has not been
+  measured**: the tests use a fake embedder, because the suite may not
+  download a model. `docs/evaluation.md` has a one-line command to measure
+  your own embedder.
+- A "Stability" section in the README.
+
+### Changed
+
+- **`index` exits with 3, not 0, when it wrote the index but had to leave a
+  file out** (a file that cannot be read, or a link that leads out of the
+  folder). The warning on stderr is unchanged. Scripts that treat any non-zero
+  exit code as a failure will now stop on such a folder.
+- **`--json` output is ASCII-only when stdout is not UTF-8.** Before, a
+  character the console's encoding could represent was written in that
+  encoding, so a program reading a pipe on Windows received, for example,
+  Windows-1252 bytes where it expected UTF-8. Non-ASCII characters are now
+  written as JSON escapes unless stdout is UTF-8. The decoded JSON is the same.
+- With `--llm anthropic`, an HTTP redirect from the API address is no longer
+  followed; the request fails instead. Following it could carry the key to an
+  address that was not configured.
+- The `dev` extra installs the `anthropic` SDK, for the base URL tests.
+
+### Fixed
+
+- An API key that a server repeats in an error message is replaced by `***`
+  before the message is printed.
+
 ## 0.3.0 - 2026-12-29
 
 Indexes written by 0.2.0 are rebuilt the first time `docuquery index` runs,

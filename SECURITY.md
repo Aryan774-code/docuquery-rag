@@ -15,7 +15,9 @@ an answer within about a week. Only the latest release gets fixes.
 docuquery reads `.txt` and `.md` files from a folder you name, writes one JSON
 index file, and prints text. By default it makes no network connection. With
 `--llm anthropic` it sends the question and the retrieved chunks to the
-Anthropic API.
+Anthropic API, or to the address in `--base-url` or `ANTHROPIC_BASE_URL`. With
+`--embedder` or `--hybrid` it sends chunk text and queries to the embeddings
+server you name, or runs a local model.
 
 ## What it protects against
 
@@ -32,7 +34,12 @@ Anthropic API.
   error instead of a traceback. Property-based tests feed the loader damaged
   indexes to check this.
 - **Leaking the API key.** The key is read from `ANTHROPIC_API_KEY` only, is
-  passed to the SDK, and is never printed or written to the index.
+  passed to the SDK, and is never printed or written to the index. It is sent
+  to the configured address only: redirects are not followed. If a server
+  echoes the key in an error, it is replaced by `***` before the error is
+  printed. The same holds for `DOCUQUERY_EMBEDDINGS_API_KEY` and the
+  embeddings server; neither that key nor the server's address is stored in
+  the vectors file. An address with a user name or password in it is refused.
 - **Simple prompt injection.** With `--llm anthropic`, each chunk is wrapped
   in a tag named with a random marker that is new for every request, and the
   model is told that text inside is data. A document cannot close its tag or
@@ -50,7 +57,15 @@ Anthropic API.
 - **Confidentiality of the index.** The index file contains the full text of
   every chunk, unencrypted. Protect it as you protect the documents.
 - **What you send to the API.** With `--llm anthropic` the retrieved chunks
-  leave your machine. Do not use it on documents you may not share.
+  leave your machine. Do not use it on documents you may not share. With an
+  `http:` embedder the text of every chunk goes to the embeddings server.
+- **The server you point it at.** `--base-url`, `ANTHROPIC_BASE_URL` and
+  `--embeddings-url` are trusted as given. A plain `http://` address to
+  another machine sends the key unencrypted; no warning is printed. Proxy
+  settings in the environment (`HTTPS_PROXY`) are honoured as usual.
+- **Confidentiality of the vectors.** Embedding vectors can reveal a good deal
+  about the text they were made from. Protect `index.vectors.json` like the
+  index.
 - **Very large or deliberately slow inputs.** There is no limit on file size
   or count. The whole index is held in memory.
 - **A hostile index file's content.** A well-formed index from someone else can

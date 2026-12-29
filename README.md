@@ -30,7 +30,7 @@ install the file:
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
-pip install docuquery_rag-0.3.0-py3-none-any.whl
+pip install docuquery_rag-0.4.0-py3-none-any.whl
 ```
 
 Do not run `pip install docuquery-rag`. The project is not published on PyPI,
@@ -137,12 +137,34 @@ docuquery ask "How long does a rollback take?" --llm anthropic
 
 Retrieval still happens locally. Only the question and the retrieved chunks,
 with their file names, line ranges and headings, are sent, in one Messages API
-request. This path costs money and needs network access. The test suite
-exercises the adapter only against a stub client object, so there is no sample
-output for it here. Details, including the model setting, the timeout and how
-document text is fenced off from instructions, are in the
-[reference](docs/reference.md#using-claude-for-the-answer) and in
+request. This path costs money and needs network access. `--base-url` or
+`ANTHROPIC_BASE_URL` sends the request to another server that speaks the
+Messages format, such as a local gateway; the key goes to that address only.
+The tests run this path only against a stub object and a stub server on
+`127.0.0.1`, never a live service, so there is no sample output for it here.
+See the [reference](docs/reference.md#using-claude-for-the-answer) and
 [SECURITY.md](SECURITY.md).
+
+### Hybrid search (optional, off by default)
+
+`index --embedder` stores a vector per chunk beside the index, made by any
+OpenAI-compatible `/v1/embeddings` server (Ollama, for example) or, with the
+`embeddings` extra, a local `sentence-transformers` model. `--hybrid` on
+`search`, `ask` and `eval` combines the BM25 and vector rankings
+([rules](docs/reference.md#hybrid-search)). Without these options nothing
+changes and no server is contacted. **How much this helps is not measured
+here**: that needs a real model, and the test suite may not download one. It
+uses a fake embedder that hashes words, whose scores say nothing about
+quality. Measure your own embedder with one line:
+
+```bash
+docuquery index examples/handbook --index hb.json --embedder http:MODEL --embeddings-url URL && docuquery eval examples/eval/handbook.jsonl --index hb.json --hybrid --embeddings-url URL
+```
+
+**From another program:** with `--json` every command prints one JSON object
+with a `schema_version` on stdout and nothing else.
+[docs/integration.md](docs/integration.md) has the shapes, the exit codes and
+three Python functions that return the same objects.
 
 ## How well does it retrieve?
 
@@ -171,7 +193,8 @@ The repository has a test set for it: 20 documents in `examples/handbook` and
 - **The data is synthetic and was written alongside the tool, by the same
   author.** It shows where lexical retrieval works and where it does not; it is
   not an independent benchmark. No change was made to the tool to improve these
-  numbers, and the 0.2.0 release scores the same on this set.
+  numbers. They are for the default BM25 search and are the same in 0.4.0 as
+  in 0.3.0; a test fails if one of them moves.
 
 [docs/evaluation.md](docs/evaluation.md) has the full run, the questions that
 fail and why, and how to score your own documents.
@@ -191,29 +214,26 @@ fail and why, and how to score your own documents.
   qa.py           top-k chunks
   llm.py          ExtractiveClient (default, offline) or AnthropicClient (optional)
   cli.py          answer + cited sources
+  embeddings.py   optional: vectors beside the index and rank fusion (--hybrid)
+  api.py          the JSON shapes, and functions that return them
 ```
 
-- In `.md` files a chunk never crosses a heading. Inside a section, chunks end
-  between paragraphs if possible, otherwise between sentences. Neighbouring
-  chunks share up to `--overlap` words.
-- Each chunk keeps its line range for the citation, the heading path it sits
-  under (which is searchable), and which of its lines are code.
-- BM25 uses `k1 = 1.5`, `b = 0.75` and
-  `idf = ln(1 + (N - df + 0.5) / (df + 0.5))`, so idf is never negative.
-- Words are case-folded, stopwords are dropped and plural endings are folded,
-  so "queries" finds "query" and "statuses" finds "status".
-- The extractive client returns the three sentences that share the most terms
-  with the question, verbatim, each tagged with its source number.
+- In `.md` files a chunk never crosses a heading; chunks end between paragraphs
+  or sentences and keep their line range, heading path and code lines.
+- BM25 uses `k1 = 1.5`, `b = 0.75` and an idf that is never negative. Words are
+  case-folded, stopwords dropped and plural endings folded.
+- The extractive client quotes the three sentences that share the most terms
+  with the question, each tagged with its source number.
 
 The [reference](docs/reference.md#how-documents-become-chunks-and-terms) has
 the exact rules.
 
 ## Documentation
 
-- [Tutorial](docs/tutorial.md): all five commands in five minutes, with the
-  bundled files.
+- [Tutorial](docs/tutorial.md): all five commands in five minutes.
 - [Reference](docs/reference.md): every command, option, setting and exit code,
   and the chunking and scoring rules.
+- [Integration](docs/integration.md): JSON output and exit codes for programs.
 - [Evaluation](docs/evaluation.md): the test set, its results and its limits.
 - [Troubleshooting](docs/troubleshooting.md): the errors you are most likely to
   see and what to do.
@@ -231,21 +251,23 @@ pytest
 ```
 
 The suite runs offline in a few seconds. It covers the tokenizer, chunk
-boundaries, BM25 scores checked against hand-computed values, index save, load
-and incremental updates, both clients, and the CLI. Property-based tests
-(`hypothesis`) generate documents and check that every word lands in a chunk,
-that cited line numbers point at the right lines, that an index survives a
-save and load, and that BM25 scores stay finite. The examples in this README
-and in `docs/` are run and compared with the text shown. The Claude adapter is
-only ever run against a stub; no test uses the network.
+boundaries, BM25 scores checked against hand-computed values, the index, both
+clients, hybrid search, the JSON contract and the CLI, with property-based
+tests (`hypothesis`) for chunks, line numbers and scores. The examples in this
+README and in `docs/` are run and compared with the text shown. The Claude
+adapter and the embedding back ends are only ever run against stubs on
+`127.0.0.1` and a fake embedder; no test reaches another machine or loads a
+model.
 
 The checks that run in CI are listed in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Limitations
 
-- Retrieval is lexical. A question has to share words with the passage that
-  answers it. Synonyms and paraphrases are not matched: "bike" does not find
-  "bicycle", and 4 of the 20 paraphrased test questions find nothing useful.
+- Retrieval is lexical unless you set up hybrid search. A question has to
+  share words with the passage that answers it. Synonyms and paraphrases are
+  not matched: "bike" does not find "bicycle", and 4 of the 20 paraphrased test
+  questions find nothing useful. Hybrid search is there for this, but its
+  effect has not been measured with a real model.
 - A question the documents cannot answer still retrieves chunks if it shares
   any word with them, and the extractive client then quotes them.
 - The stemmer only folds English plurals, and the stopword list is English
@@ -266,12 +288,12 @@ The checks that run in CI are listed in [CONTRIBUTING.md](CONTRIBUTING.md).
 - Only `.txt` and `.md` files are read. Files are assumed to be UTF-8; for any
   other encoding `index` prints a warning and replaces the invalid bytes.
 
-## Roadmap
+## Stability
 
-- An optional embedding retriever and a hybrid ranking mode, to be measured
-  against the paraphrase questions above.
-- A stop when nothing relevant is found that works better than a score
-  threshold.
+docuquery stays at 0.x. The JSON shapes and exit codes in
+[docs/integration.md](docs/integration.md) will not change inside 0.4.x.
+Everything else may: text output, messages, the index and vectors files, and
+the Python modules below the three documented functions.
 
 ## License
 

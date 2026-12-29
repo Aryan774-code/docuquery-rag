@@ -37,15 +37,35 @@ class IndexFormatError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class RetrievedChunk:
-    """A chunk returned by a search, with its BM25 score and 1-based rank."""
+    """A chunk returned by a search, with its score and 1-based rank.
+
+    For a plain search ``score`` is the BM25 score and the four hybrid fields
+    are ``None``. A hybrid search (:func:`docuquery.embeddings.hybrid_search`)
+    puts the fused score in ``score`` and fills in the chunk's place in each of
+    the two rankings: ``bm25_rank`` and ``bm25_score`` are ``None`` for a chunk
+    that shares no term with the query, ``vector_rank`` and ``similarity`` are
+    ``None`` for a chunk that a similarity threshold removed.
+    """
 
     chunk: Chunk
     score: float
     rank: int
+    bm25_rank: int | None = None
+    bm25_score: float | None = None
+    vector_rank: int | None = None
+    similarity: float | None = None
+
+    @property
+    def hybrid(self) -> bool:
+        """Whether this hit comes from a hybrid search."""
+        return self.bm25_rank is not None or self.vector_rank is not None
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialise the hit to a JSON-compatible dict, with the score rounded."""
-        return {
+        """Serialise the hit to a JSON-compatible dict, with the scores rounded.
+
+        The four hybrid fields are present only for a hit of a hybrid search.
+        """
+        data: dict[str, Any] = {
             "rank": self.rank,
             "score": round(self.score, 4),
             "citation": self.chunk.citation,
@@ -56,6 +76,12 @@ class RetrievedChunk:
             "heading": self.chunk.heading,
             "text": self.chunk.text,
         }
+        if self.hybrid:
+            data["bm25_rank"] = self.bm25_rank
+            data["bm25_score"] = None if self.bm25_score is None else round(self.bm25_score, 4)
+            data["vector_rank"] = self.vector_rank
+            data["similarity"] = None if self.similarity is None else round(self.similarity, 4)
+        return data
 
 
 def chunk_terms(chunk: Chunk) -> list[str]:

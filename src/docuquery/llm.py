@@ -18,12 +18,14 @@ from collections.abc import Sequence
 from typing import Any, Protocol, runtime_checkable
 
 from docuquery.index import RetrievedChunk
+from docuquery.net import check_http_url
 from docuquery.structure import MARKDOWN_EXTENSIONS
 from docuquery.text import split_sentences, tokenize
 
 DEFAULT_MODEL = "claude-sonnet-5-6"
 MODEL_ENV_VAR = "DOCUQUERY_MODEL"
 API_KEY_ENV_VAR = "ANTHROPIC_API_KEY"
+BASE_URL_ENV_VAR = "ANTHROPIC_BASE_URL"
 
 TIMEOUT_ENV_VAR = "DOCUQUERY_TIMEOUT"
 DEFAULT_TIMEOUT = 120.0
@@ -182,6 +184,12 @@ class AnthropicClient:
     injected, the API key is read from ``ANTHROPIC_API_KEY`` and passed to the
     SDK explicitly; a missing key is an error rather than a silent fallback.
 
+    ``base_url`` is the address the requests go to. It comes from the argument,
+    then the ``ANTHROPIC_BASE_URL`` environment variable; with neither, the SDK
+    uses Anthropic's own address. Any server that speaks the Messages API can
+    be named, such as a local gateway. The API key is sent to that address
+    only: redirects are not followed.
+
     ``timeout`` is the number of seconds to wait for the reply. It comes from
     the argument, then the ``DOCUQUERY_TIMEOUT`` environment variable, then
     :data:`DEFAULT_TIMEOUT`.
@@ -200,6 +208,7 @@ class AnthropicClient:
         client: Any | None = None,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         timeout: float | None = None,
+        base_url: str | None = None,
     ) -> None:
         if max_tokens <= 0:
             raise LLMError(f"max_tokens must be a positive integer (got {max_tokens})")
@@ -209,6 +218,8 @@ class AnthropicClient:
         self.last_usage: dict[str, int] | None = None
         self.last_stop_reason: str | None = None
         self.last_truncated = False
+        self.base_url = self._resolve_base_url(base_url)
+        self._secret: str | None = None
         self._client = client if client is not None else self._create_sdk_client()
 
     @staticmethod
@@ -229,7 +240,20 @@ class AnthropicClient:
         return seconds
 
     @staticmethod
-    def _create_sdk_client() -> Any:
+    def _resolve_base_url(base_url: str | None) -> str | None:
+        source = "base_url"
+        value = base_url
+        if value is None:
+            value = os.environ.get(BASE_URL_ENV_VAR, "").strip() or None
+            source = BASE_URL_ENV_VAR
+        if value is None:
+            return None
+        try:
+            return check_http_url(value, source)
+        except ValueError as exc:
+            raise LLMError(str(exc)) from exc
+
+    def _create_sdk_client(self) -> Any:
         api_key = os.environ.get(API_KEY_ENV_VAR)
         if not api_key:
             raise LLMError(f"{API_KEY_ENV_VAR} is not set; it is required for --llm anthropic")
@@ -240,7 +264,19 @@ class AnthropicClient:
                 "the 'anthropic' package is not installed; "
                 'install it with: pip install "docuquery-rag[anthropic]"'
             ) from exc
-        return anthropic.Anthropic(api_key=api_key)
+        self._secret = api_key
+        options: dict[str, Any] = {"api_key": api_key}
+        if self.base_url is not None:
+            options["base_url"] = self.base_url
+        http_client = getattr(anthropic, "DefaultHttpxClient", None)
+        if http_client is not None:
+            # A redirect could carry the key to an address the user did not configure.
+            options["http_client"] = http_client(follow_redirects=False)
+        return anthropic.Anthropic(**options)
+
+    def _redact(self, text: str) -> str:
+        """Remove the API key from ``text``, in case a server echoes it back."""
+        return text.replace(self._secret, "***") if self._secret else text
 
     def answer(self, question: str, contexts: Sequence[RetrievedChunk]) -> str:
         """Send the question and sources to the Messages API and return the text reply."""
@@ -259,7 +295,9 @@ class AnthropicClient:
                 timeout=self.timeout,
             )
         except Exception as exc:  # the SDK's error types are only known when it is installed
-            raise LLMError(f"Anthropic request failed: {type(exc).__name__}: {exc}") from exc
+            raise LLMError(
+                self._redact(f"Anthropic request failed: {type(exc).__name__}: {exc}")
+            ) from exc
 
         usage = getattr(response, "usage", None)
         if usage is not None:

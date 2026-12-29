@@ -198,6 +198,39 @@ A test (`tests/test_evaluation.py`) runs the set on every change and fails if
 a score moves, in either direction, so a change to retrieval has to be made on
 purpose and the tables updated.
 
+## Hybrid search
+
+`eval --hybrid` scores the hybrid search instead of plain BM25, with the same
+question files and the same measures.
+
+**There is no hybrid result on this page, on purpose.** What embeddings add
+depends entirely on the embedding model, and the test suite is not allowed to
+download or call one. The tests use a fake embedder that hashes the words of a
+text into 16 numbers. It proves that vectors are stored, matched to the index
+and fused with the BM25 ranking as documented. Its scores are not a
+measurement of retrieval quality and are not reported anywhere.
+
+What was measured for 0.4.0: the BM25 tables above were run again with the
+default (non-hybrid) search and every number is unchanged from 0.3.0. The test
+that pins them still passes without an edit.
+
+To measure a real embedder yourself, with any OpenAI-compatible embeddings
+server (replace `MODEL` and `URL`, for example `nomic-embed-text` and
+`http://127.0.0.1:11434` for Ollama):
+
+```bash
+docuquery index examples/handbook --index hb.json --embedder http:MODEL --embeddings-url URL && docuquery eval examples/eval/handbook.jsonl --index hb.json --hybrid --embeddings-url URL
+```
+
+Compare the `paraphrase` row with the table above; that is where lexical
+search is weakest. Two things to keep in mind when reading the result:
+
+- The 11 `none` questions will all count as failures unless you pass
+  `--min-similarity`, because without it every chunk has a vector rank and a
+  hybrid search always returns `--top-k` chunks.
+- `--hybrid-weight` (default 0.5) moves the result between the BM25 order (0)
+  and the vector order (1). Try a few values, on questions you did not tune on.
+
 ## Scoring your own documents
 
 1. Write 20 or more questions people really ask, with the files that answer

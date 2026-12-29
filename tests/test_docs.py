@@ -18,10 +18,16 @@ from pathlib import Path
 
 import pytest
 
-from docuquery import __version__, cli, llm
+from docuquery import __version__, cli, embeddings, llm
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGES = ("README.md", "docs/tutorial.md", "docs/evaluation.md", "docs/troubleshooting.md")
+PAGES = (
+    "README.md",
+    "docs/tutorial.md",
+    "docs/evaluation.md",
+    "docs/troubleshooting.md",
+    "docs/integration.md",
+)
 _BLOCK_RE = re.compile(r"^```console\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 _TIME_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00")
 _APPEND_RE = re.compile(r'echo "([^"]*)" >> (\S+)')
@@ -72,7 +78,14 @@ def test_console_examples_show_what_the_program_prints(
 ):
     shutil.copytree(ROOT / "examples", tmp_path / "examples")
     monkeypatch.chdir(tmp_path)
-    for variable in (llm.API_KEY_ENV_VAR, llm.MODEL_ENV_VAR, llm.TIMEOUT_ENV_VAR):
+    for variable in (
+        llm.API_KEY_ENV_VAR,
+        llm.BASE_URL_ENV_VAR,
+        llm.MODEL_ENV_VAR,
+        llm.TIMEOUT_ENV_VAR,
+        embeddings.EMBEDDINGS_URL_ENV_VAR,
+        embeddings.EMBEDDINGS_KEY_ENV_VAR,
+    ):
         monkeypatch.delenv(variable, raising=False)
     steps = console_steps(read_page(name))
     assert steps, f"{name} has no console examples"
@@ -115,7 +128,14 @@ def test_the_reference_describes_every_command_and_option():
 
 def test_the_reference_describes_settings_defaults_and_exit_codes():
     reference = read_page("docs/reference.md")
-    for name in (llm.API_KEY_ENV_VAR, llm.MODEL_ENV_VAR, llm.TIMEOUT_ENV_VAR):
+    for name in (
+        llm.API_KEY_ENV_VAR,
+        llm.BASE_URL_ENV_VAR,
+        llm.MODEL_ENV_VAR,
+        llm.TIMEOUT_ENV_VAR,
+        embeddings.EMBEDDINGS_URL_ENV_VAR,
+        embeddings.EMBEDDINGS_KEY_ENV_VAR,
+    ):
         assert f"`{name}`" in reference
     assert f"`{llm.DEFAULT_MODEL}`" in reference
     assert "`--version`" in reference
@@ -153,6 +173,18 @@ def test_the_readme_links_to_every_guide_and_stays_short():
         assert (ROOT / target).is_file(), target
     assert len(readme.splitlines()) <= 300
     assert "/releases" in readme
+
+
+def test_the_readme_states_what_is_stable_and_what_was_not_measured():
+    readme = read_page("README.md")
+    stability = readme.split("## Stability")[1].split("\n## ")[0]
+    assert "0.x" in stability and "docs/integration.md" in stability
+    assert f"{'.'.join(__version__.split('.')[:2])}.x" in stability
+    assert "not measured" in readme and "fake embedder" in readme
+    assert "never a live service" in readme
+    assert "docs/integration.md" in ("docs/tutorial.md", *PAGES)
+    for page in ("README.md", "docs/evaluation.md"):
+        assert "eval examples/eval/handbook.jsonl --index hb.json --hybrid" in read_page(page)
 
 
 def test_relative_links_in_the_documentation_lead_somewhere():
