@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.3.0 - 2026-12-29
+
+Indexes written by 0.2.0 are rebuilt the first time `docuquery index` runs,
+because the index format changed (see "Changed").
+
+### Added
+
+- A harder evaluation set: 20 synthetic documents in `examples/handbook` and 73
+  labelled questions in `examples/eval/handbook.jsonl`, with the results in the
+  README and in `docs/evaluation.md`.
+- `docuquery eval` reports recall@1 and recall@3 next to recall@k.
+- `docuquery eval` accepts questions without an answer (`"sources": []`). They
+  pass when nothing is retrieved and are counted on their own line.
+- `docuquery eval` reports scores per `kind` when the question file has one.
+- `eval --min-score`.
+- `eval` warns when an expected source is not in the index.
+- More plurals meet their singular: "statuses", "viruses", "buses", "houses",
+  and the irregular "indices", "matrices", "vertices", "appendices",
+  "analyses", "criteria" and "children".
+- `docs/tutorial.md`, `docs/reference.md`, `docs/evaluation.md`,
+  `docs/troubleshooting.md`, `SECURITY.md` and `CONTRIBUTING.md`.
+- Releases with a wheel and a source archive on the GitHub Releases page.
+- Property-based tests (`hypothesis`, in the `dev` extra).
+
+### Changed
+
+- The index file format is now version 4. Each chunk stores which of its lines
+  are fenced code or front matter.
+- **Search results can differ from 0.2.0** for the plurals listed above. Words
+  that end in "-use" are stored without the "e" ("house" as `hous`).
+- **Extractive answers can differ from 0.2.0.** Lines of code are never quoted,
+  also from a chunk in the middle of a long code block, and neither are lines
+  of YAML front matter. Prose after a code block that began in an earlier chunk
+  is now quoted; before, it could be mistaken for code.
+- `eval` text output has more lines (recall@1, recall@3), and `eval --json` has
+  the new fields `answerable`, `recall_at` and `no_answer`. Recall and MRR are
+  means over the questions that have an answer.
+- `ask --max-tokens 0` and a `--timeout` that is not a positive number are
+  usage errors with exit code 2, also without `--llm anthropic`. Before, the
+  exit code was 1, and the extractive answerer ignored the values.
+- The README is shorter; the details moved to `docs/`.
+
+### Fixed
+
+- A chunk that started inside a fenced code block was judged by a guess from
+  its own text. Chunks from the middle of a block were quoted as sentences, and
+  prose after an unnamed block was dropped.
+- A question file line containing U+2028, U+2029 or U+0085 inside a string was
+  split there and rejected as invalid JSON.
+- A BM25 `k1` close to the largest float gave infinite scores (found by a
+  property test; only reachable through the Python interface or a hand-edited
+  index file).
+- On Windows, two `index` error messages showed the folder with backslashes
+  where every other message uses `/`.
+
 ## 0.2.0 - 2026-12-29
 
 Indexes written by earlier versions are rebuilt the first time `docuquery index`
@@ -18,7 +73,6 @@ runs, because the index format changed (see "Changed").
 - `ask --json` has two new fields, `truncated` and `stop_reason`.
 - `python -m docuquery` works.
 - The package ships a `py.typed` marker.
-
 - Chunks follow Markdown headings, paragraphs and sentences. A sentence is only
   cut when it is longer than the chunk size. `--chunk-size` and `--overlap` are
   now upper limits instead of exact word counts.
@@ -70,7 +124,6 @@ runs, because the index format changed (see "Changed").
   malformed.
 - The extractive client split sentences at "Dr." and "e.g." although the
   chunker did not.
-
 - The extractive client altered quoted sentences: "3.5 litres" became
   "5 litres", "-5 degrees" became "5 degrees", and leading `**` was dropped.
 - A heading directly above a paragraph was quoted as part of its first sentence.

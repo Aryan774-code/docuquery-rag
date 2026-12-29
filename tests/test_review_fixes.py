@@ -274,3 +274,12 @@ def test_eval_without_kinds_prints_no_breakdown(
     assert "kind" not in capsys.readouterr().out
     assert main(["eval", str(questions), "--index", str(index_path), "--json"]) == 0
     assert "by_kind" not in json.loads(capsys.readouterr().out)
+
+
+def test_a_question_may_contain_a_unicode_line_separator(tmp_path: Path):
+    questions = tmp_path / "qa.jsonl"
+    line = json.dumps({"question": "first\u2028second\x85third", "sources": ["a.md"]}, ensure_ascii=False)
+    questions.write_bytes(f"{line}\r\n\r\n{line}\n".encode())
+    cases = load_cases(questions)
+    assert [case.question for case in cases] == ["first\u2028second\x85third"] * 2
+    assert [case.line for case in cases] == [1, 3]

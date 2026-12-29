@@ -195,7 +195,8 @@ def load_cases(path: Path) -> list[EvalCase]:
         return EvalFormatError(f"{path.as_posix()}:{number}: {message}")
 
     try:
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        # Only a line feed ends a JSON line; a string may hold U+2028 and the like.
+        lines = path.read_bytes().decode("utf-8-sig").split("\n")
     except UnicodeDecodeError as exc:
         raise EvalFormatError(f"{path.as_posix()}: not valid UTF-8 ({exc.reason})") from exc
     cases: list[EvalCase] = []

@@ -1,0 +1,150 @@
+# Troubleshooting
+
+The errors a new user is most likely to see, with what they mean and what to
+do. Errors go to stderr and start with `error:`; warnings start with
+`warning:` and do not stop the run. The examples are real output.
+
+## `docuquery: command not found`
+
+The virtual environment is not active, or the package is not installed in it.
+Activate it (`source .venv/bin/activate`, on Windows `.venv\Scripts\activate`)
+and run `pip install -e .` in the clone. `python -m docuquery` works wherever
+the package is installed, even if the `docuquery` script is not on the path.
+
+## "no index at ...; run 'docuquery index <dir>' first"
+
+```console
+$ docuquery ask "How long does a rollback take?"
+error: no index at .docuquery/index.json; run 'docuquery index <dir>' first
+```
+
+`ask`, `search`, `status` and `eval` read `.docuquery/index.json` in the
+**current folder**. Either you have not built an index yet, or you built it
+from another folder. Run `docuquery index <dir>` here, or point at the file
+with `--index PATH`.
+
+## "no .txt or .md content found"
+
+```console
+$ docuquery index examples/eval
+error: no .txt or .md content found under examples/eval
+```
+
+Only files ending in `.txt` or `.md` are read, hidden files and folders (names
+that start with a dot) are skipped, and empty files produce nothing. Check that
+you passed the folder that holds the documents. PDF, Word and HTML files are
+not supported; convert them to text first.
+
+## "exists and is not a docuquery index"
+
+```console
+$ echo "{}" >> package.json
+$ docuquery index examples/docs --index package.json
+error: package.json exists and is not a docuquery index; choose another --index path, or pass --force to replace the file
+```
+
+`index` will not replace a file that it did not write. This usually means a
+mistyped `--index`. If the file really is an old index that got damaged
+(truncated, or not JSON any more), pass `--force` to replace it.
+
+## "unsupported index format"
+
+The index was written by another version of docuquery. Stored chunks are only
+valid for the version that made them, so build the index again:
+`docuquery index <dir>`. Version 0.3.0 uses format 4; indexes from 0.2.0 are
+rebuilt automatically the first time you run `index`.
+
+## "No indexed passage matches the question."
+
+```console
+$ docuquery index examples/docs
+Indexed 3 files into 9 chunks (157 distinct terms).
+Index written to .docuquery/index.json
+$ docuquery ask "How can I undo a launch?"
+Question: How can I undo a launch?
+
+Answer (extractive):
+  No indexed passage matches the question.
+```
+
+Retrieval is by words, not by meaning. The documents say "roll back" and
+"release", and the question shares no word with them apart from stopwords. Ask
+with the words the documents use:
+
+```console
+$ docuquery search "roll back a release" --top-k 1
+Query: roll back a release
+
+[1] deployment.md:12-17  (score 5.283)  Deployment guide > Rollback
+    ## Rollback To roll back a release, run `harbor release rollback` with the version tag of the last healthy build. A rollback takes about four minutes because...
+```
+
+There are no synonyms and no embeddings in this tool. See "Limitations" in the
+[README](../README.md#limitations).
+
+## The answer quotes sentences that do not answer the question
+
+The extractive answerer returns the sentences that share the most words with
+the question, and BM25 returns a chunk whenever any word matches. Neither
+judges relevance. Use `search` to see the scores, then `--min-score` to drop
+weak chunks, `--top-k 1` to use only the best one, or `--llm anthropic` to have
+a model write the answer.
+
+## The answer is out of date
+
+`ask` and `search` never look at the documents, only at the index.
+
+```console
+$ echo "A new line." >> examples/docs/faq.txt
+$ docuquery status
+Index .docuquery/index.json, built 2026-12-29T03:37:07+00:00 from examples/docs
+
+Changed (1):
+  faq.txt
+
+The index is out of date. Run 'docuquery index examples/docs' to update it.
+```
+
+Run `docuquery index <dir>` again after editing documents.
+
+## "not a directory: ...; pass the document folder"
+
+`status` compares against the folder that was given to `index`, as it was
+typed then. If that was a relative path and you are now somewhere else, pass
+the folder: `docuquery status path/to/docs`.
+
+## "warning: ... is not valid UTF-8; the invalid bytes were replaced"
+
+The file is in another encoding (often Windows-1252 or UTF-16). It was indexed
+anyway, with `�` where bytes could not be read, so words with accents may not
+be found. Save the file as UTF-8 and run `index` again.
+
+## "warning: skipped ...: it resolves to a file outside the document folder"
+
+A symbolic link in the folder points outside it. Such links are never
+followed. Copy the file into the folder if you want it indexed.
+
+## "ANTHROPIC_API_KEY is not set" or "the 'anthropic' package is not installed"
+
+Both only concern `--llm anthropic`. Install the extra with
+`pip install -e ".[anthropic]"` and set `ANTHROPIC_API_KEY` in the environment.
+Everything else works without them.
+
+## "warning: the answer was cut off at the limit of ... tokens"
+
+The model's reply reached `--max-tokens`. The partial answer was printed.
+Raise `--max-tokens` to get a complete one.
+
+## Strange characters such as `\x1b` in the output
+
+Control characters in documents, file names and questions are shown as escapes
+so that a document cannot change your terminal's colours or title. The text in
+`--json` output is unchanged.
+
+## Windows notes
+
+- Line endings do not matter: `\r\n` files give the same chunks and line
+  numbers as `\n` files.
+- Paths in citations and in `--source` patterns always use `/`.
+- If the console cannot show a character, it is printed as `?` in text output
+  and as a JSON escape with `--json`. Set `PYTHONUTF8=1` for full UTF-8 output.

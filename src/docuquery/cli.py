@@ -411,7 +411,7 @@ def _run_index(args: argparse.Namespace) -> int:
     try:
         validate_chunk_settings(args.chunk_size, args.overlap)
         if not args.directory.is_dir():
-            raise NotADirectoryError(f"not a directory: {args.directory}")
+            raise NotADirectoryError(f"not a directory: {args.directory.as_posix()}")
         update = update_index(
             args.directory,
             _load_previous(args),
@@ -420,7 +420,7 @@ def _run_index(args: argparse.Namespace) -> int:
         )
         _warn_skipped(update.skipped)
         if not update.index.chunks:
-            _error(f"no .txt or .md content found under {args.directory}")
+            _error(f"no .txt or .md content found under {args.directory.as_posix()}")
             if args.index_path.exists():
                 print(
                     f"The existing index at {args.index_path.as_posix()} was not changed.",

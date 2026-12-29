@@ -1,0 +1,60 @@
+# Security
+
+## Reporting a problem
+
+Please report security problems privately, not in a public issue. Use GitHub's
+private vulnerability reporting for this repository: open the
+[Security tab](https://github.com/Aryan774-code/docuquery-rag/security), choose
+"Report a vulnerability" and describe what you found and how to reproduce it.
+
+This is a small project maintained by one person in spare time. You can expect
+an answer within about a week. Only the latest release gets fixes.
+
+## What the tool does
+
+docuquery reads `.txt` and `.md` files from a folder you name, writes one JSON
+index file, and prints text. By default it makes no network connection. With
+`--llm anthropic` it sends the question and the retrieved chunks to the
+Anthropic API.
+
+## What it protects against
+
+- **Reading outside the folder.** Symbolic links that lead out of the document
+  folder are not followed. An index file whose chunk paths are absolute or
+  contain `..` is refused.
+- **Overwriting your files.** `index` will not replace a file that is not a
+  docuquery index unless you pass `--force`, and will not write the index over
+  a document inside the indexed folder.
+- **Terminal escape sequences.** Control characters in documents, file names
+  and queries are printed as visible escapes in text output, so a document
+  cannot recolour the terminal, move the cursor or set the window title.
+- **Malformed index files.** A damaged or hand-edited index is rejected with an
+  error instead of a traceback. Property-based tests feed the loader damaged
+  indexes to check this.
+- **Leaking the API key.** The key is read from `ANTHROPIC_API_KEY` only, is
+  passed to the SDK, and is never printed or written to the index.
+- **Simple prompt injection.** With `--llm anthropic`, each chunk is wrapped
+  in a tag named with a random marker that is new for every request, and the
+  model is told that text inside is data. A document cannot close its tag or
+  forge another source.
+
+## What it does not protect against
+
+- **Hostile documents and the model's answer.** The marker makes injection
+  harder, not impossible. If you index text written by someone you do not
+  trust, do not trust the model's answer about it, and do not feed that answer
+  to anything that acts on it.
+- **`--json` output.** JSON output contains document text unchanged (in JSON
+  escaping). A program that prints those strings to a terminal has to escape
+  them itself.
+- **Confidentiality of the index.** The index file contains the full text of
+  every chunk, unencrypted. Protect it as you protect the documents.
+- **What you send to the API.** With `--llm anthropic` the retrieved chunks
+  leave your machine. Do not use it on documents you may not share.
+- **Very large or deliberately slow inputs.** There is no limit on file size
+  or count. The whole index is held in memory.
+- **A hostile index file's content.** A well-formed index from someone else can
+  contain any text and any file names inside the folder; loading it is safe,
+  believing it is up to you.
+- **Other users on the same machine.** Files are written with your default
+  permissions.
