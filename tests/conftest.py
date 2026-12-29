@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+from hypothesis import settings as hypothesis_settings
 
 from docuquery.index import DocIndex, build_index
 
@@ -41,3 +43,13 @@ def docs_dir(tmp_path: Path) -> Path:
 def index(docs_dir: Path) -> DocIndex:
     """An index built over ``docs_dir`` with small chunks."""
     return build_index(docs_dir, chunk_size=20, overlap=5)
+
+
+# Property tests: the "ci" profile makes every run try the same examples, so a
+# failure on GitHub can be repeated locally with HYPOTHESIS_PROFILE=ci.
+hypothesis_settings.register_profile("ci", derandomize=True, deadline=None, max_examples=200)
+hypothesis_settings.register_profile("dev", deadline=None)
+hypothesis_settings.register_profile("thorough", deadline=None, max_examples=3000)
+hypothesis_settings.load_profile(
+    os.environ.get("HYPOTHESIS_PROFILE") or ("ci" if os.environ.get("CI") else "dev")
+)

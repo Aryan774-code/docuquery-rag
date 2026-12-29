@@ -92,3 +92,15 @@ def test_round_trip_through_dict_preserves_scores():
 def test_invalid_parameters_are_rejected(k1: float, b: float):
     with pytest.raises(ValueError):
         BM25Index(k1=k1, b=b)
+
+
+def test_a_huge_k1_does_not_overflow_into_infinite_or_nan_scores():
+    # Found by hypothesis: corpus=[[], ['a', 'a']], query=['a'], k1=1.2967614853529988e+308, b=0.0
+    import math
+
+    index = BM25Index(k1=1.2967614853529988e308, b=0.0)
+    index.add([])
+    index.add(["a", "a"])
+    scores = index.scores(["a"])
+    assert set(scores) == {1}
+    assert math.isfinite(scores[1]) and scores[1] >= 0.0

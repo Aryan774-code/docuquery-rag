@@ -91,7 +91,8 @@ class BM25Index:
             for doc_id, frequency in postings.items():
                 ratio = self.doc_lengths[doc_id] / average if average else 0.0
                 norm = self.k1 * (1.0 - self.b + self.b * ratio)
-                gain = idf * frequency * (self.k1 + 1.0) / (frequency + norm)
+                # Divide first: frequency * (k1 + 1) alone can overflow for a huge k1.
+                gain = idf * (frequency / (frequency + norm)) * (self.k1 + 1.0)
                 results[doc_id] = results.get(doc_id, 0.0) + gain
         return results
 
