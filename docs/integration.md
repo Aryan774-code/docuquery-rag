@@ -35,9 +35,9 @@ documents.
 | Code | Meaning | When |
 | --- | --- | --- |
 | 0 | Success | The command did what it was asked. `search`, `ask` and `eval` also exit with 0 when nothing was found: look at `results`, `sources` or the scores. |
-| 1 | Ran, but the outcome is negative | `status`: the index is out of date (the JSON is still printed). `index`: no `.txt` or `.md` content was found, or the embedder failed; nothing was written. `ask`, `search`, `eval`: the answerer or the embeddings server failed (no API key, SDK not installed, request error, refusal, empty reply). |
+| 1 | Ran, but the outcome is negative | `status`: the index is out of date (the JSON is still printed). `index`: no content was found in any supported file, or the embedder failed; nothing was written. `ask`, `search`, `eval`: the answerer or the embeddings server failed (no API key, SDK not installed, request error, refusal, empty reply). |
 | 2 | Bad usage or bad input | An unknown option or a missing argument (reported by the argument parser), an option value that cannot be used, an index, folder, question file or vectors file that is missing or cannot be read, `--hybrid` with vectors that do not fit. Nothing was written. |
-| 3 | Partial result | `index` only: the index was written, but at least one file was left out because it could not be read or is a link that leads out of the folder. The JSON has `"partial": true` and lists the files in `skipped`. |
+| 3 | Partial result | `index` only: the index was written, but at least one file was left out because it could not be read or is a link that leads out of the folder, or a line of a `.jsonl` file was left out because it is not a JSON object. The JSON has `"partial": true` and lists the files in `skipped`. |
 
 Code 2 covers both a wrong command line and wrong input, because the argument
 parser uses 2 for the first and docuquery has always used 2 for the second.
@@ -84,7 +84,7 @@ $ docuquery index examples/docs --index index.json --json
 | `added`, `changed`, `removed` | lists of strings | File paths, relative to `root`, compared with the previous index. |
 | `unchanged` | integer | How many files kept their stored chunks. |
 | `undecodable` | list of strings | Files that are not valid UTF-8; they were indexed with the invalid bytes replaced. |
-| `skipped` | list of objects | Files that were left out, each with `file` and `reason`. |
+| `skipped` | list of objects | Files that were left out, each with `file` and `reason`. A `.jsonl` file with lines that are not JSON objects is listed too; its other lines are indexed. |
 | `partial` | boolean | True when `skipped` is not empty. The exit code is then 3. |
 | `vectors` | object or null | Null unless `--embedder` was given. Otherwise `path` (the vectors file), `embedder` (its name), `dimension` (the vector length), `embedded` (chunks sent to the embedder in this run) and `reused` (chunks whose stored vector was kept). |
 

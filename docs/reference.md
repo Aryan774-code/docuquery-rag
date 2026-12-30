@@ -1,6 +1,6 @@
 # Reference
 
-Every command, option, setting and exit code of docuquery 0.4.0, followed by
+Every command, option, setting and exit code of docuquery 0.5.0, followed by
 the rules for chunks, terms and scores. The JSON output and the exit codes are
 a contract for other programs; [integration.md](integration.md) has every key. A test fails when a command line
 option exists that this page does not mention.
@@ -17,8 +17,9 @@ prints its options.
 
 ### `docuquery index <directory>`
 
-Chunks and indexes every `.txt` and `.md` file under `directory`, including
-subfolders. Hidden files and folders (names starting with a dot) are skipped.
+Chunks and indexes every `.txt`, `.md`, `.html`, `.htm`, `.rst` and `.jsonl` file
+under `directory`, including subfolders. [features/formats.md](features/formats.md)
+says how the last four are read. Hidden files and folders (names starting with a dot) are skipped.
 Running it again updates the index: files whose SHA-256 is unchanged keep their
 stored chunks, new and changed files are chunked, deleted files are dropped.
 
@@ -30,6 +31,8 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
 | `--overlap N` | `30` | Maximum words shared by neighbouring chunks. Must be less than `--chunk-size`. |
 | `--rebuild` | off | Chunk every file again instead of reusing unchanged ones. |
 | `--force` | off | Replace the file at `--index` even if it is not a docuquery index. |
+| `--jsonl-text-field FIELD` | `text` | Field of a `.jsonl` record to index as its text, as a key or a dotted path. Can be given more than once. |
+| `--jsonl-title-field FIELD` | `title` | Field of a `.jsonl` record to use as the heading of its chunks. `''` for none. |
 | `--embedder NAME` | none | Also store embedding vectors for hybrid search: `http:<model>` or `sentence-transformers:<model>`. See [Hybrid search](#hybrid-search). |
 | `--embeddings-url URL` | `DOCUQUERY_EMBEDDINGS_URL` | Address of the OpenAI-compatible embeddings server, for an `http:` embedder. |
 | `--json` | off | Print the result as JSON; progress lines then go to stderr. |
@@ -39,11 +42,15 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
   are chunked again and the reason is printed.
 - The index is written to a temporary file and moved into place, so an
   interrupted run leaves the old index intact.
-- `--index` may not be a `.txt` or `.md` path inside `directory`.
+- `--index` may not be a path inside `directory` that ends like a document
+  (`.txt`, `.md`, `.html`, `.htm`, `.rst` or `.jsonl`).
+- A run with other `--jsonl-` fields than the index was built with chunks the
+  `.jsonl` files again. The fields are not remembered: give them on every run.
 - A file that cannot be read, or a symbolic link that leads outside
   `directory`, is left out with a warning. A file that is not valid UTF-8 is
   indexed with the invalid bytes replaced, also with a warning. When a file
-  was left out the index is still written and the exit code is 3.
+  was left out the index is still written and the exit code is 3. The same
+  goes for a line of a `.jsonl` file that is not a JSON object.
 
 ### `docuquery status [directory]`
 
@@ -141,7 +148,7 @@ never be retrieved; this is usually a typing mistake in the question file.
 
 | Command | 0 | 1 | 2 | 3 |
 | --- | --- | --- | --- | --- |
-| `index` | Index written. | No `.txt` or `.md` content found, or the embedder failed; nothing is written and an existing index is left unchanged. | Bad option value, folder missing, `--index` refused, or the file could not be written. | Index written, but at least one file was left out (unreadable, or a link out of the folder). |
+| `index` | Index written. | No content found in any supported file, or the embedder failed; nothing is written and an existing index is left unchanged. | Bad option value, folder missing, `--index` refused, or the file could not be written. | Index written, but at least one file was left out (unreadable, or a link out of the folder), or a `.jsonl` line that is not a JSON object. |
 | `status` | The index is current. | The index is out of date. | The index or the folder could not be read. | |
 | `search` | Always, also with no results. | With `--hybrid`: the embeddings server failed. | Bad option value, the index could not be read, or `--hybrid` without vectors that fit. | |
 | `ask` | An answer was printed, also "no passage matches" and a cut-off reply. | The answerer failed: no API key, SDK not installed, bad `DOCUQUERY_TIMEOUT` or `ANTHROPIC_BASE_URL`, request error, refusal, or an empty reply. With `--hybrid`: the embeddings server failed. | Bad option value, the index could not be read, or `--hybrid` without vectors that fit. | |

@@ -33,21 +33,6 @@ _TIME_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00")
 _APPEND_RE = re.compile(r'echo "([^"]*)" >> (\S+)')
 
 
-def pending_options() -> set[str]:
-    """Options of this round's features that ``docs/reference.md`` does not describe yet.
-
-    Each feature branch lists its new options in ``tests/reference_pending/``,
-    one per line. The folder goes away when the reference is written.
-    """
-    folder = ROOT / "tests" / "reference_pending"
-    return {
-        line.strip()
-        for path in sorted(folder.glob("*.txt"))
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    }
-
-
 def read_page(name: str) -> str:
     return (ROOT / name).read_text(encoding="utf-8")
 
@@ -130,7 +115,7 @@ def test_the_reference_describes_every_command_and_option():
         section = sections[name].split("\n## ")[0]
         for action in parser._actions:
             for option in action.option_strings:
-                if option in ("-h", "--help") or option in pending_options():
+                if option in ("-h", "--help"):
                     continue
                 assert re.search(rf"`{re.escape(option)}[ `]", section), (
                     f"docs/reference.md does not describe {option} of 'docuquery {name}'"
@@ -164,8 +149,6 @@ def test_documented_defaults_match_the_parser():
     for name, parser in _commands().items():
         for action in parser._actions:
             if not action.option_strings or action.default in (None, False, [], argparse.SUPPRESS):
-                continue
-            if action.option_strings[0] in pending_options():
                 continue
             default = action.default.as_posix() if isinstance(action.default, Path) else action.default
             row = next(

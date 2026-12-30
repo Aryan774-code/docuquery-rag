@@ -30,7 +30,7 @@ install the file:
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
-pip install docuquery_rag-0.4.0-py3-none-any.whl
+pip install docuquery_rag-0.5.0-py3-none-any.whl
 ```
 
 Do not run `pip install docuquery-rag`. The project is not published on PyPI,
@@ -193,7 +193,7 @@ The repository has a test set for it: 20 documents in `examples/handbook` and
 - **The data is synthetic and was written alongside the tool, by the same
   author.** It shows where lexical retrieval works and where it does not; it is
   not an independent benchmark. No change was made to the tool to improve these
-  numbers. They are for the default BM25 search and are the same in 0.4.0 as
+  numbers. They are for the default BM25 search and are the same in 0.5.0 as
   in 0.3.0; a test fails if one of them moves.
 
 [docs/evaluation.md](docs/evaluation.md) has the full run, the questions that
@@ -202,7 +202,7 @@ fail and why, and how to score your own documents.
 ## How it works
 
 ```
- folder of .txt/.md
+ folder of .txt/.md/.html/.rst/.jsonl
         |
   structure.py    headings, paragraphs and sentences
   chunking.py     chunks with overlap, line numbers kept for citations
@@ -285,13 +285,13 @@ The checks that run in CI are listed in [CONTRIBUTING.md](CONTRIBUTING.md).
   question. This is fine for a few thousand chunks and not designed for more.
 - The index does not update itself. `ask` and `search` do not check whether the
   documents have changed. Run `docuquery status` to see what changed.
-- Only `.txt` and `.md` files are read. Files are assumed to be UTF-8; for any
-  other encoding `index` prints a warning and replaces the invalid bytes.
+- Only `.txt`, `.md`, [HTML, `.rst` and `.jsonl`](docs/features/formats.md) files are
+  read, as UTF-8; `index` warns about other encodings and replaces invalid bytes.
 
 ## Stability
 
 docuquery stays at 0.x. The JSON shapes and exit codes in
-[docs/integration.md](docs/integration.md) will not change inside 0.4.x.
+[docs/integration.md](docs/integration.md) will not change inside 0.5.x.
 Everything else may: text output, messages, the index and vectors files, and
 the Python modules below the three documented functions.
 

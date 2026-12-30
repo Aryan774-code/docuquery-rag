@@ -182,13 +182,13 @@ def build_parser() -> argparse.ArgumentParser:
     """Create the argument parser for the ``docuquery`` command."""
     parser = argparse.ArgumentParser(
         prog="docuquery",
-        description="Local retrieval-augmented Q&A over a folder of .txt and .md files.",
+        description="Local retrieval-augmented Q&A over a folder of text files.",
     )
     parser.add_argument("--version", action="version", version=f"docuquery {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
 
     index_cmd = commands.add_parser("index", help="chunk and index a folder of documents")
-    index_cmd.add_argument("directory", type=Path, help="folder containing .txt and .md files")
+    index_cmd.add_argument("directory", type=Path, help="folder with .txt, .md, .html, .rst or .jsonl files")
     index_cmd.add_argument(
         "--index",
         dest="index_path",

@@ -1,2 +1,0 @@
---jsonl-text-field
---jsonl-title-field
