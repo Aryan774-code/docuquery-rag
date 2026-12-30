@@ -23,7 +23,7 @@ DOCS: dict[str, str] = {
         "Bake the loaf at 230 degrees for forty minutes.\n"
         "Let the bread cool on a rack before slicing it.\n"
     ),
-    "notes.rst": "This file has an unsupported extension and mentions tomatoes.\n",
+    "notes.log": "This file has an unsupported extension and mentions tomatoes.\n",
     ".hidden/secret.md": "Hidden folders are skipped, even when they mention tomatoes.\n",
 }
 

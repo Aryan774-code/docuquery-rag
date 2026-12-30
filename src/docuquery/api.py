@@ -37,6 +37,12 @@ from docuquery.embeddings import (
     vectors_path,
 )
 from docuquery.evaluate import EvalReport
+from docuquery.formats import (
+    DEFAULT_JSONL_TEXT_FIELDS,
+    DEFAULT_JSONL_TITLE_FIELD,
+    OTHER_FORMATS,
+    JsonlFields,
+)
 from docuquery.index import (
     DocIndex,
     IndexFormatError,
@@ -188,8 +194,13 @@ def index_documents(
     overlap: int = DEFAULT_OVERLAP,
     rebuild: bool = False,
     embedder: Embedder | None = None,
+    jsonl_text_fields: Sequence[str] = DEFAULT_JSONL_TEXT_FIELDS,
+    jsonl_title_field: str = DEFAULT_JSONL_TITLE_FIELD,
 ) -> dict[str, Any]:
     """Index ``directory`` into ``index_path`` and return what ``index --json`` prints.
+
+    ``jsonl_text_fields`` and ``jsonl_title_field`` name the fields of a JSON
+    Lines record that are indexed (:class:`docuquery.formats.JsonlFields`).
 
     An existing index at ``index_path`` is updated unless ``rebuild`` is true.
     With ``embedder``, vectors for a hybrid search are written beside the index.
@@ -203,6 +214,7 @@ def index_documents(
     root, target = Path(directory), Path(index_path)
     if not root.is_dir():
         raise NotADirectoryError(f"not a directory: {root.as_posix()}")
+    fields = JsonlFields(text=tuple(jsonl_text_fields), title=jsonl_title_field)
     previous: DocIndex | None = None
     old_vectors: VectorStore | None = None
     if not rebuild:
@@ -215,9 +227,11 @@ def index_documents(
                 old_vectors = VectorStore.load(vectors_path(target))
             except (FileNotFoundError, VectorStoreError):
                 old_vectors = None
-    update = update_index(root, previous, chunk_size=chunk_size, overlap=overlap)
+    update = update_index(
+        root, previous, chunk_size=chunk_size, overlap=overlap, jsonl_fields=fields
+    )
     if not update.index.chunks:
-        raise ValueError(f"no .txt or .md content found under {root.as_posix()}")
+        raise ValueError(f"no .txt or .md content found under {root.as_posix()}{OTHER_FORMATS}")
     vectors = None if embedder is None else build_vectors(update.index, embedder, old_vectors)
     update.index.save(target)
     if vectors is not None:

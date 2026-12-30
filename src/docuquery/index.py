@@ -23,6 +23,7 @@ from docuquery.chunking import (
     iter_files,
     validate_chunk_settings,
 )
+from docuquery.formats import JsonlFields, is_jsonl, load_document
 from docuquery.text import tokenize
 
 # Raise this whenever the file layout, the chunker or the tokenizer changes:
@@ -113,6 +114,7 @@ class DocIndex:
     built_at: str = ""
     sources: list[str] = field(default_factory=list)
     files: dict[str, str] = field(default_factory=dict)
+    jsonl_fields: JsonlFields = field(default_factory=JsonlFields)
 
     def search(
         self,
@@ -156,6 +158,8 @@ class DocIndex:
             "built_at": self.built_at,
             "sources": self.sources,
             "files": self.files,
+            "jsonl_text_fields": list(self.jsonl_fields.text),
+            "jsonl_title_field": self.jsonl_fields.title,
             "chunks": [chunk.to_dict() for chunk in self.chunks],
             "bm25": self.bm25.to_dict(),
         }
@@ -184,6 +188,7 @@ class DocIndex:
                 built_at=str(data.get("built_at", "")),
                 sources=[str(source) for source in data["sources"]],
                 files={str(name): str(digest) for name, digest in data["files"].items()},
+                jsonl_fields=_stored_jsonl_fields(data),
             )
             validate_chunk_settings(index.chunk_size, index.overlap)
         except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as exc:
@@ -238,6 +243,15 @@ class DocIndex:
         return cls.from_dict(data)
 
 
+def _stored_jsonl_fields(data: dict[str, Any]) -> JsonlFields:
+    """Read the JSON Lines fields of an index file; one written before 0.5 has none."""
+    defaults = JsonlFields()
+    names = data.get("jsonl_text_fields", list(defaults.text))
+    if not isinstance(names, list):
+        raise ValueError("jsonl_text_fields must be a list of field names")
+    return JsonlFields(text=tuple(names), title=data.get("jsonl_title_field", defaults.title))
+
+
 def is_index_file(path: Path) -> bool:
     """Whether ``path`` holds a docuquery index of any format version.
 
@@ -258,7 +272,11 @@ class IndexUpdate:
     compatible previous index every file is listed in ``added``. ``undecodable``
     lists files that are not valid UTF-8 and were indexed with replacements.
     ``skipped`` lists ``(file, reason)`` for files that were left out: files
-    that could not be read and links that lead out of the document folder.
+    that could not be read and links that lead out of the document folder, and
+    JSON Lines files of which some lines are not JSON objects (the other lines
+    of such a file are indexed). ``ignored`` lists ``(file, note)`` for JSON
+    Lines files with records that have no text in the chosen fields; that is
+    not an error.
     """
 
     index: DocIndex
@@ -269,6 +287,7 @@ class IndexUpdate:
     unchanged: list[str] = field(default_factory=list)
     undecodable: list[str] = field(default_factory=list)
     skipped: list[tuple[str, str]] = field(default_factory=list)
+    ignored: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _read_files(
@@ -291,19 +310,26 @@ def update_index(
     previous: DocIndex | None = None,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     overlap: int = DEFAULT_OVERLAP,
+    jsonl_fields: JsonlFields | None = None,
 ) -> IndexUpdate:
     """Index ``root``, reusing chunks of ``previous`` for files that did not change.
 
     A file counts as unchanged only if the SHA-256 of its bytes is the same, so
     every file is still read. ``previous`` is ignored if it was built with other
     chunk settings. It is not modified. The result is identical to a full build.
+
+    ``jsonl_fields`` says which fields of a JSON Lines record are indexed. If
+    ``previous`` was built with other fields, the ``.jsonl`` files are chunked
+    again although they did not change; all other files are still reused.
     """
     validate_chunk_settings(chunk_size, overlap)
+    jsonl_fields = jsonl_fields or JsonlFields()
     if previous is not None and (previous.chunk_size, previous.overlap) != (chunk_size, overlap):
         previous = None
 
     stored: dict[str, list[tuple[Chunk, dict[str, int]]]] = {}
     old_files: dict[str, str] = {}
+    other_fields = previous is not None and previous.jsonl_fields != jsonl_fields
     if previous is not None:
         old_files = previous.files
         for chunk, counts in zip(previous.chunks, previous.bm25.term_counts()):
@@ -316,6 +342,7 @@ def update_index(
         chunk_size=chunk_size,
         overlap=overlap,
         built_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        jsonl_fields=jsonl_fields,
     )
     update = IndexUpdate(index=index, reused=previous is not None)
     for source, data in _read_files(root, update.skipped):
@@ -325,14 +352,26 @@ def update_index(
         if not is_valid:
             update.undecodable.append(source)
 
-        if old_files.get(source) == digest:
+        same_file = old_files.get(source) == digest
+        reuse = same_file and not (other_fields and is_jsonl(source))
+        document = load_document(text, source, jsonl_fields, parse=not reuse)
+        update.skipped.extend((source, reason) for reason in document.left_out)
+        update.ignored.extend((source, note) for note in document.ignored)
+        if reuse:
             update.unchanged.append(source)
             for chunk, counts in stored.get(source, []):
                 index.chunks.append(chunk)
                 index.bm25.add_counts(counts)
         else:
-            (update.changed if source in old_files else update.added).append(source)
-            for chunk in chunk_text(text, source, chunk_size=chunk_size, overlap=overlap):
+            if same_file:
+                update.unchanged.append(source)
+            else:
+                (update.changed if source in old_files else update.added).append(source)
+            if document.parts is None:  # .txt and .md
+                fresh = chunk_text(text, source, chunk_size=chunk_size, overlap=overlap)
+            else:
+                fresh = document.chunks(chunk_size=chunk_size, overlap=overlap)
+            for chunk in fresh:
                 index.chunks.append(chunk)
                 index.bm25.add(chunk_terms(chunk))
         if index.chunks and index.chunks[-1].source == source:
@@ -345,9 +384,12 @@ def build_index(
     root: Path,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     overlap: int = DEFAULT_OVERLAP,
+    jsonl_fields: JsonlFields | None = None,
 ) -> DocIndex:
     """Chunk every supported file under ``root`` and index the chunks with BM25."""
-    return update_index(root, chunk_size=chunk_size, overlap=overlap).index
+    return update_index(
+        root, chunk_size=chunk_size, overlap=overlap, jsonl_fields=jsonl_fields
+    ).index
 
 
 @dataclass(frozen=True, slots=True)

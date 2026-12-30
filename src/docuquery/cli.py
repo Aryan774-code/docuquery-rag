@@ -45,6 +45,7 @@ from docuquery.embeddings import (
     vectors_path,
 )
 from docuquery.evaluate import EvalFormatError, EvalReport, evaluate, load_cases
+from docuquery.formats import DEFAULT_JSONL_TITLE_FIELD, OTHER_FORMATS, JsonlFields
 from docuquery.index import (
     DEFAULT_INDEX_PATH,
     DocIndex,
@@ -218,6 +219,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="replace the file at --index even if it is not a docuquery index",
     )
     _add_embedder_options(index_cmd, building=True)
+    index_cmd.add_argument(
+        "--jsonl-text-field",
+        dest="jsonl_text_fields",
+        action="append",
+        default=None,
+        metavar="FIELD",
+        help="field of a .jsonl record to index as its text; a dotted path reaches into "
+        "nested objects (default: text; can be given more than once)",
+    )
+    index_cmd.add_argument(
+        "--jsonl-title-field",
+        default=DEFAULT_JSONL_TITLE_FIELD,
+        metavar="FIELD",
+        help="field of a .jsonl record to use as the heading of its chunks "
+        f"(default: {DEFAULT_JSONL_TITLE_FIELD}; '' for none)",
+    )
     index_cmd.add_argument("--json", action="store_true", help="print the result as JSON")
 
     status_cmd = commands.add_parser(
@@ -545,17 +562,27 @@ def _run_index(args: argparse.Namespace) -> int:
         if not args.directory.is_dir():
             raise NotADirectoryError(f"not a directory: {args.directory.as_posix()}")
         embedder = None if args.embedder is None else _embedder(args.embedder, args)
+        jsonl_fields = (
+            JsonlFields(title=args.jsonl_title_field)
+            if args.jsonl_text_fields is None
+            else JsonlFields(tuple(args.jsonl_text_fields), args.jsonl_title_field)
+        )
         update = update_index(
             args.directory,
             _load_previous(args),
             chunk_size=args.chunk_size,
             overlap=args.overlap,
+            jsonl_fields=jsonl_fields,
         )
         _warn_skipped(update.skipped)
+        for source, note in update.ignored:
+            _warn(f"{source}: {note}")
         for source in update.undecodable:
             _warn(f"{source} is not valid UTF-8; the invalid bytes were replaced")
         if not update.index.chunks:
-            _error(f"no .txt or .md content found under {args.directory.as_posix()}")
+            _error(
+                f"no .txt or .md content found under {args.directory.as_posix()}{OTHER_FORMATS}"
+            )
             if args.index_path.exists():
                 print(
                     f"The existing index at {args.index_path.as_posix()} was not changed.",

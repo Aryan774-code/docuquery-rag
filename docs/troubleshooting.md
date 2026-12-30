@@ -27,13 +27,18 @@ with `--index PATH`.
 
 ```console
 $ docuquery index examples/eval
-error: no .txt or .md content found under examples/eval
+warning: handbook.jsonl: none of its 73 lines has text in the field 'text'; name the fields to index with --jsonl-text-field
+warning: qa.jsonl: none of its 8 lines has text in the field 'text'; name the fields to index with --jsonl-text-field
+error: no .txt or .md content found under examples/eval, nor any in .html, .htm, .rst or .jsonl files
 ```
 
-Only files ending in `.txt` or `.md` are read, hidden files and folders (names
-that start with a dot) are skipped, and empty files produce nothing. Check that
-you passed the folder that holds the documents. PDF, Word and HTML files are
-not supported; convert them to text first.
+Only files ending in `.txt`, `.md`, `.html`, `.htm`, `.rst` or `.jsonl` are
+read, hidden files and folders (names that start with a dot) are skipped, and
+empty files produce nothing. Check that you passed the folder that holds the
+documents. A `.jsonl` file is indexed record by record from the fields named
+with `--jsonl-text-field` (default `text`); the two files above are question
+sets, with no such field. PDF and Word files are not supported; convert them
+to text first. See [features/formats.md](features/formats.md).
 
 ## "exists and is not a docuquery index"
 

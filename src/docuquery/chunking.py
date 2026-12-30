@@ -13,7 +13,8 @@ from docuquery.structure import MARKDOWN_EXTENSIONS, Section, parse_with_code
 
 DEFAULT_CHUNK_SIZE = 120
 DEFAULT_OVERLAP = 30
-SUPPORTED_EXTENSIONS: tuple[str, ...] = (".txt", ".md")
+# .txt and .md are chunked directly; docuquery.formats reads the others.
+SUPPORTED_EXTENSIONS: tuple[str, ...] = (".txt", ".md", ".html", ".htm", ".rst", ".jsonl")
 
 
 @dataclass(frozen=True, slots=True)
