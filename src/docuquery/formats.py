@@ -7,8 +7,8 @@ chunk never crosses a heading or, in a JSON Lines file, a record, and its
 citation still points at lines of the file that was indexed.
 
 - **HTML** (``.html``, ``.htm``): the text between the tags, read with the
-  standard library's parser. Scripts, styles and a few other elements that
-  hold no prose are dropped, ``<h1>`` to ``<h6>`` become the heading path.
+  standard library's parser. Scripts, styles, a few other elements that
+  hold no prose and elements that are hidden are dropped, ``<h1>`` to ``<h6>`` become the heading path.
 - **reStructuredText** (``.rst``): section titles become the heading path;
   comments, targets, transitions and directive markers are left out. This is
   a line classifier, not docutils.
@@ -27,9 +27,9 @@ from html.parser import HTMLParser
 from typing import Any
 
 from docuquery.chunking import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP, Chunk, chunk_text
+from docuquery.htmlpage import HTML_EXTENSIONS, OpenElements
 from docuquery.structure import HEADING_SEPARATOR
 
-HTML_EXTENSIONS: tuple[str, ...] = (".html", ".htm")
 RST_EXTENSIONS: tuple[str, ...] = (".rst",)
 JSONL_EXTENSIONS: tuple[str, ...] = (".jsonl",)
 
@@ -167,6 +167,7 @@ class _HTMLReader(HTMLParser):
         self._paragraph = False
         self._prefix = ""
         self._pre = 0
+        self._elements = OpenElements()
 
     def _flush(self, *, paragraph: bool) -> None:
         """End the current line of text; with ``paragraph``, the paragraph as well."""
@@ -200,6 +201,27 @@ class _HTMLReader(HTMLParser):
             self.sections.heading(level, title, line)
             self._paragraph = False
 
+    def _pass_hidden(self, tag: str) -> None:
+        """End the line or paragraph where a hidden element was left out."""
+        breaks = tag in _PARAGRAPH_ELEMENTS or tag in _LINE_ELEMENTS or tag in _CELL_ELEMENTS
+        if tag in _HEADING_ELEMENTS:
+            self._end_heading()
+        if self._heading is not None:
+            self._heading_text.append(" " if breaks else "")
+        elif tag in _PARAGRAPH_ELEMENTS or tag in _HEADING_ELEMENTS:
+            self._flush(paragraph=True)
+        elif tag in _LINE_ELEMENTS:
+            self._flush(paragraph=False)
+        elif tag in _CELL_ELEMENTS:
+            self._buffer.append(" ")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        # HTML has no <div/>: a browser reads it as <div>, which stays open.
+        # That matters if it is hidden, for then the text after it is as well.
+        self.handle_starttag(tag, attrs)
+        if self._skip or not self._elements.hidden:
+            self.handle_endtag(tag)
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if self._skip:
             self._skip_depth += tag == self._skip
@@ -220,6 +242,12 @@ class _HTMLReader(HTMLParser):
             else:
                 self._title.append(" " if breaks else "")
                 return
+        hidden = self._elements.hidden
+        self._elements.start(tag, attrs)
+        if self._elements.hidden:
+            if not hidden:
+                self._pass_hidden(tag)
+            return
         if tag in _HEADING_ELEMENTS:
             self._end_heading()
             self._flush(paragraph=True)
@@ -248,6 +276,13 @@ class _HTMLReader(HTMLParser):
             if tag in ("title", "head"):
                 self._end_title()
             return
+        hidden = self._elements.hidden
+        ended_hidden = self._elements.end(tag)
+        if self._elements.hidden:
+            return
+        if hidden and ended_hidden:
+            self._pass_hidden(tag)
+            return
         if self._heading is not None:
             if tag in _HEADING_ELEMENTS:
                 self._end_heading()
@@ -266,6 +301,8 @@ class _HTMLReader(HTMLParser):
             return
         if self._title is not None:
             self._title.append(data)
+            return
+        if self._elements.hidden:
             return
         if self._heading is not None:
             self._heading_text.append(data)
@@ -295,7 +332,8 @@ def html_parts(text: str) -> list[Part]:
 
     Only text is kept: tags, comments, and everything inside ``<script>``,
     ``<style>``, ``<template>``, ``<svg>``, ``<noscript>`` and ``<iframe>`` are
-    dropped. ``<h1>`` to ``<h6>`` start a new part and give it its heading
+    dropped, and so is an element with the ``hidden`` attribute or an inline
+    ``display: none``. ``<h1>`` to ``<h6>`` start a new part and give it its heading
     path, such as ``Guide > Install``. The ``<title>`` is the heading of text
     that stands above the first heading. Block elements end a paragraph, list
     items and table rows a line, and line breaks of the file are kept, so a
@@ -563,6 +601,11 @@ def jsonl_parts(text: str, fields: JsonlFields) -> tuple[list[Part], list[str], 
 # ---------------------------------------------------------------- documents
 
 
+def is_html(source: str) -> bool:
+    """Whether ``source`` is read as HTML."""
+    return source.lower().endswith(HTML_EXTENSIONS)
+
+
 def is_jsonl(source: str) -> bool:
     """Whether ``source`` is read as JSON Lines."""
     return source.lower().endswith(JSONL_EXTENSIONS)
@@ -632,7 +675,7 @@ def load_document(
         document.parts, document.left_out, document.ignored = jsonl_parts(
             text, fields or JsonlFields()
         )
-    elif name.endswith(HTML_EXTENSIONS):
+    elif is_html(source):
         document.parts = html_parts(text) if parse else []
     elif name.endswith(RST_EXTENSIONS):
         document.parts = rst_parts(text) if parse else []
