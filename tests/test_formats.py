@@ -643,11 +643,11 @@ def test_cli_jsonl_field_options(mixed: Path, tmp_path: Path, capsys):
     result = json.loads(capsys.readouterr().out)["results"][0]
     assert result["text"] == "summary: Crossing times.\n\ntitle: Ferry"
     assert result["heading"] == "Ferry"
-    # The stored fields are not sticky: without the options the defaults apply.
+    # The stored fields are kept: a run without the options gives the same index.
     assert main(["index", str(mixed), "--index", str(path)]) == 0
     capsys.readouterr()
     assert main(["search", "crossing", "--index", str(path), "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["results"] == []
+    assert json.loads(capsys.readouterr().out)["results"] == [result]
 
 
 def test_cli_rejects_an_empty_field_name(mixed: Path, tmp_path: Path, capsys):
@@ -837,3 +837,104 @@ def test_rst_footnotes_stay_and_machine_blocks_go():
 def test_the_jsonl_title_field_must_be_a_string():
     with pytest.raises(ValueError, match="--jsonl-title-field"):
         JsonlFields(title=None)  # type: ignore[arg-type]
+
+
+# ------------------------------------------- the fields are kept by an update
+
+
+@pytest.fixture
+def records(tmp_path, monkeypatch):
+    """A folder with records whose text is in ``summary``, indexed that way."""
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    rows = [
+        {"summary": "Knots for beginners.", "text": "", "name": "Ropes"},
+        {"summary": "Lighthouse keepers at work.", "text": "", "name": "Lamps"},
+    ]
+    (folder / "books.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), "utf-8")
+    (folder / "note.txt").write_text("A plain note.\n", "utf-8")
+    assert main(["index", "docs", "--jsonl-text-field", "summary", "--jsonl-title-field", "name"]) == 0
+    return folder
+
+
+def stored(path=Path(".docuquery/index.json")):
+    index = DocIndex.load(path)
+    return index.jsonl_fields, [chunk.heading for chunk in index.chunks if chunk.source == "books.jsonl"]
+
+
+KEPT = (JsonlFields(("summary",), "name"), ["Ropes", "Lamps"])
+
+
+def test_the_update_that_status_advises_keeps_the_records(records, capsys):
+    (records / "note.txt").write_text("Another note.\n", "utf-8")
+    capsys.readouterr()
+    assert main(["status"]) == 1
+    advice = capsys.readouterr().out.split("Run 'docuquery ")[1].split("'")[0]
+    assert advice == "index docs"
+    assert main(advice.split()) == 0
+    captured = capsys.readouterr()
+    assert "JSON Lines fields, as in the existing index: text summary; title name.\n" in captured.out
+    assert captured.err == ""
+    assert stored() == KEPT
+
+
+@pytest.mark.parametrize("options", [["--rebuild"], ["--chunk-size", "50", "--overlap", "5"]])
+def test_the_fields_are_kept_when_every_file_is_chunked_again(records, options):
+    assert main(["index", "docs", *options]) == 0
+    assert stored() == KEPT
+
+
+def test_a_field_that_is_given_replaces_only_that_one(records, capsys):
+    assert main(["index", "docs", "--jsonl-title-field", ""]) == 0
+    assert "text summary; title (none)." in capsys.readouterr().out
+    assert stored() == (JsonlFields(("summary",), ""), ["", ""])
+    assert main(["index", "docs", "--jsonl-text-field", "name"]) == 0
+    assert stored()[0] == JsonlFields(("name",), "")
+    capsys.readouterr()
+    assert main(["index", "docs", "--jsonl-text-field", "text", "--jsonl-title-field", "title"]) == 0
+    assert "as in the existing index" not in capsys.readouterr().out
+    assert stored() == (JsonlFields(), [])
+
+
+def test_with_json_the_note_about_the_fields_goes_to_stderr(records, capsys):
+    capsys.readouterr()
+    assert main(["index", "docs", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["chunks"] == 3
+    assert captured.err == "JSON Lines fields, as in the existing index: text summary; title name.\n"
+
+
+def test_an_index_that_cannot_be_read_has_no_fields_to_keep(records):
+    path = Path(".docuquery/index.json")
+    data = json.loads(path.read_text("utf-8"))
+    path.write_text(json.dumps({**data, "bm25": None}), "utf-8")
+    assert main(["index", "docs", "--rebuild"]) == 0
+    assert stored() == (JsonlFields(), [])
+
+
+def test_index_documents_keeps_the_fields_too(records):
+    path = Path(".docuquery/index.json")
+    for rebuild in (False, True):
+        index_documents("docs", path, rebuild=rebuild)
+        assert stored() == KEPT
+    index_documents("docs", path, jsonl_title_field="")
+    assert stored() == (JsonlFields(("summary",), ""), ["", ""])
+    index_documents("docs", "new.json")
+    assert stored(Path("new.json")) == (JsonlFields(), [])
+
+
+def test_update_index_uses_the_fields_of_the_previous_index(records):
+    previous = DocIndex.load(Path(".docuquery/index.json"))
+    assert update_index(records, previous).index.jsonl_fields == KEPT[0]
+    assert update_index(records, previous, chunk_size=50, overlap=5).index.jsonl_fields == KEPT[0]
+
+
+def test_status_names_an_index_that_is_not_in_the_default_place(records, capsys):
+    assert main(["index", "docs", "--index", "mine.json", "--jsonl-text-field", "summary"]) == 0
+    (records / "note.txt").write_text("Another note.\n", "utf-8")
+    capsys.readouterr()
+    assert main(["status", "--index", "mine.json"]) == 1
+    assert "Run 'docuquery index docs --index mine.json' to update it." in capsys.readouterr().out
+    assert main(["index", "docs", "--index", "mine.json"]) == 0
+    assert main(["status", "--index", "mine.json"]) == 0
