@@ -30,7 +30,7 @@ install the file:
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
-pip install docuquery_rag-0.5.0-py3-none-any.whl
+pip install docuquery_rag-0.5.1-py3-none-any.whl
 ```
 
 Do not run `pip install docuquery-rag`. The project is not published on PyPI,
@@ -193,7 +193,7 @@ The repository has a test set for it: 20 documents in `examples/handbook` and
 - **The data is synthetic and was written alongside the tool, by the same
   author.** It shows where lexical retrieval works and where it does not; it is
   not an independent benchmark. No change was made to the tool to improve these
-  numbers. They are for the default BM25 search and are the same in 0.5.0 as
+  numbers. They are for the default BM25 search and are the same in 0.5.1 as
   in 0.3.0; a test fails if one of them moves.
 
 [docs/evaluation.md](docs/evaluation.md) has the full run, the questions that
