@@ -122,7 +122,17 @@ the folder: `docuquery status path/to/docs`.
 
 The file is in another encoding (often Windows-1252 or UTF-16). It was indexed
 anyway, with `�` where bytes could not be read, so words with accents may not
-be found. Save the file as UTF-8 and run `index` again.
+be found. Save the file as UTF-8 and run `index` again. For an HTML file it is
+enough to name the right character set, such as `<meta charset="windows-1252">`;
+the warning means that it names none, an unknown one, or one that does not fit.
+
+## "warning: ...: no visible text was found in it"
+
+The HTML file has content, but nothing a reader would see: its text is put on
+the page by a script, which docuquery does not run, or all of it is
+[hidden](features/formats.md#hidden-text-and-pages-without-text). Nothing of the
+file is in the index. Save the page from the browser after it has loaded, or
+export it as text.
 
 ## "warning: skipped ...: it resolves to a file outside the document folder"
 

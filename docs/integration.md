@@ -1,7 +1,7 @@
 # Using docuquery from another program
 
 This page is the contract for programs that run docuquery or import it. The
-JSON shapes and exit codes described here do not change inside 0.4.x. A new
+JSON shapes and exit codes described here do not change inside one 0.x series. A new
 key may be added in a later 0.x release; a key is not removed or given another
 meaning without `schema_version` going up. Everything outside this page (the
 text output, the wording of messages, the index file) may change.
@@ -68,6 +68,7 @@ $ docuquery index examples/docs --index index.json --json
   "undecodable": [],
   "skipped": [],
   "partial": false,
+  "notes": [],
   "vectors": null
 }
 ```
@@ -83,9 +84,10 @@ $ docuquery index examples/docs --index index.json --json
 | `reused` | boolean | Whether an existing index was updated. When false, every file is listed in `added`. |
 | `added`, `changed`, `removed` | lists of strings | File paths, relative to `root`, compared with the previous index. |
 | `unchanged` | integer | How many files kept their stored chunks. |
-| `undecodable` | list of strings | Files that are not valid UTF-8; they were indexed with the invalid bytes replaced. |
+| `undecodable` | list of strings | Files that are not valid UTF-8, nor, for an HTML file, in the character set it declares; they were indexed with the invalid bytes replaced. |
 | `skipped` | list of objects | Files that were left out, each with `file` and `reason`. A `.jsonl` file with lines that are not JSON objects is listed too; its other lines are indexed. |
 | `partial` | boolean | True when `skipped` is not empty. The exit code is then 3. |
+| `notes` | list of objects | Files that were read but have content without text to index, each with `file` and `note`: a `.jsonl` file with records that have no text in the chosen fields, or an HTML file without visible text. Listed on every run, also when the file is unchanged. Not an error: `partial` and the exit code do not depend on it. New after 0.5.1. |
 | `vectors` | object or null | Null unless `--embedder` was given. Otherwise `path` (the vectors file), `embedder` (its name), `dimension` (the vector length), `embedded` (chunks sent to the embedder in this run) and `reused` (chunks whose stored vector was kept). |
 
 ### `docuquery status [directory] --json`
@@ -384,7 +386,7 @@ They print nothing and raise instead of returning an exit code:
 `docuquery.llm.ExtractiveClient`. `embedder` is any object with a `name` and
 an `embed(texts)` method; passing one makes the search hybrid.
 `index_documents` writes the index even when files were skipped; check
-`partial`.
+`partial`, and `notes` for files that had no text to index.
 
 ## Sending Claude requests through a gateway
 

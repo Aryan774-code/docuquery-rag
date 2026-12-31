@@ -49,7 +49,9 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
   keeps the value stored in the index, also with `--rebuild`.
 - A file that cannot be read, or a symbolic link that leads outside
   `directory`, is left out with a warning. A file that is not valid UTF-8 is
-  indexed with the invalid bytes replaced, also with a warning. When a file
+  indexed with the invalid bytes replaced, also with a warning; an HTML file is
+  first tried in the character set it declares. An HTML file without visible
+  text gets a warning too. When a file
   was left out the index is still written and the exit code is 3. The same
   goes for a line of a `.jsonl` file that is not a JSON object.
 
@@ -272,7 +274,8 @@ docuquery search "can I undo a release" --hybrid --embeddings-url http://127.0.0
 
 ### Files
 
-Files are read as UTF-8. A byte order mark is dropped and `\r\n` and `\r` line
+Files are read as UTF-8, or, for an HTML file that is not valid UTF-8, in the
+[character set it declares](features/formats.md#html). A byte order mark is dropped and `\r\n` and `\r` line
 endings are treated as `\n`, so line numbers are the same on every platform.
 
 ### Chunks
