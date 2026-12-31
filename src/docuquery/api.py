@@ -37,18 +37,15 @@ from docuquery.embeddings import (
     vectors_path,
 )
 from docuquery.evaluate import EvalReport
-from docuquery.formats import (
-    DEFAULT_JSONL_TEXT_FIELDS,
-    DEFAULT_JSONL_TITLE_FIELD,
-    OTHER_FORMATS,
-    JsonlFields,
-)
+from docuquery.formats import OTHER_FORMATS
 from docuquery.index import (
     DocIndex,
     IndexFormatError,
     IndexStatus,
     IndexUpdate,
     RetrievedChunk,
+    choose_jsonl_fields,
+    stored_jsonl_fields,
     update_index,
 )
 from docuquery.llm import ExtractiveClient, LLMClient
@@ -194,13 +191,15 @@ def index_documents(
     overlap: int = DEFAULT_OVERLAP,
     rebuild: bool = False,
     embedder: Embedder | None = None,
-    jsonl_text_fields: Sequence[str] = DEFAULT_JSONL_TEXT_FIELDS,
-    jsonl_title_field: str = DEFAULT_JSONL_TITLE_FIELD,
+    jsonl_text_fields: Sequence[str] | None = None,
+    jsonl_title_field: str | None = None,
 ) -> dict[str, Any]:
     """Index ``directory`` into ``index_path`` and return what ``index --json`` prints.
 
     ``jsonl_text_fields`` and ``jsonl_title_field`` name the fields of a JSON
-    Lines record that are indexed (:class:`docuquery.formats.JsonlFields`).
+    Lines record that are indexed (:class:`docuquery.formats.JsonlFields`). One
+    that is ``None`` stays as it is in the existing index, also with
+    ``rebuild``; in a new index it is ``("text",)`` and ``"title"``.
 
     An existing index at ``index_path`` is updated unless ``rebuild`` is true.
     With ``embedder``, vectors for a hybrid search are written beside the index.
@@ -214,21 +213,28 @@ def index_documents(
     root, target = Path(directory), Path(index_path)
     if not root.is_dir():
         raise NotADirectoryError(f"not a directory: {root.as_posix()}")
-    fields = JsonlFields(text=tuple(jsonl_text_fields), title=jsonl_title_field)
+    choose_jsonl_fields(None, jsonl_text_fields, jsonl_title_field)  # are they usable?
     previous: DocIndex | None = None
     old_vectors: VectorStore | None = None
-    if not rebuild:
+    if rebuild:
+        stored = stored_jsonl_fields(target)
+    else:
         try:
             previous = DocIndex.load(target)
         except (FileNotFoundError, IndexFormatError):
             previous = None
+        stored = None if previous is None else previous.jsonl_fields
         if embedder is not None:
             try:
                 old_vectors = VectorStore.load(vectors_path(target))
             except (FileNotFoundError, VectorStoreError):
                 old_vectors = None
     update = update_index(
-        root, previous, chunk_size=chunk_size, overlap=overlap, jsonl_fields=fields
+        root,
+        previous,
+        chunk_size=chunk_size,
+        overlap=overlap,
+        jsonl_fields=choose_jsonl_fields(stored, jsonl_text_fields, jsonl_title_field),
     )
     if not update.index.chunks:
         raise ValueError(f"no .txt or .md content found under {root.as_posix()}{OTHER_FORMATS}")

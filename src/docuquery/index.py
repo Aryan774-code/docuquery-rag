@@ -252,6 +252,33 @@ def _stored_jsonl_fields(data: dict[str, Any]) -> JsonlFields:
     return JsonlFields(text=tuple(names), title=data.get("jsonl_title_field", defaults.title))
 
 
+def choose_jsonl_fields(
+    stored: JsonlFields | None, text: Sequence[str] | None = None, title: str | None = None
+) -> JsonlFields:
+    """The JSON Lines fields to index with: what is given, else what the index has.
+
+    ``stored`` are the fields of the existing index, if there is one. ``text``
+    and ``title`` are looked at separately: one that is ``None`` keeps its
+    stored value, or the default when nothing is stored.
+
+    Raises:
+        ValueError: if a given name is not usable (see :class:`JsonlFields`).
+    """
+    base = stored or JsonlFields()
+    return JsonlFields(
+        text=base.text if text is None else tuple(text),
+        title=base.title if title is None else title,
+    )
+
+
+def stored_jsonl_fields(path: Path) -> JsonlFields | None:
+    """The JSON Lines fields of the index at ``path``, or None if it cannot be read."""
+    try:
+        return DocIndex.load(path).jsonl_fields
+    except (OSError, IndexFormatError):
+        return None
+
+
 def is_index_file(path: Path) -> bool:
     """Whether ``path`` holds a docuquery index of any format version.
 
@@ -318,12 +345,14 @@ def update_index(
     every file is still read. ``previous`` is ignored if it was built with other
     chunk settings. It is not modified. The result is identical to a full build.
 
-    ``jsonl_fields`` says which fields of a JSON Lines record are indexed. If
+    ``jsonl_fields`` says which fields of a JSON Lines record are indexed; left
+    out, they are those of ``previous``, or the defaults without one. If
     ``previous`` was built with other fields, the ``.jsonl`` files are chunked
     again although they did not change; all other files are still reused.
     """
     validate_chunk_settings(chunk_size, overlap)
-    jsonl_fields = jsonl_fields or JsonlFields()
+    if jsonl_fields is None:
+        jsonl_fields = choose_jsonl_fields(None if previous is None else previous.jsonl_fields)
     if previous is not None and (previous.chunk_size, previous.overlap) != (chunk_size, overlap):
         previous = None
 
