@@ -65,6 +65,7 @@ SHAPES: dict[str, dict[str, Any]] = {
         "undecodable": list,
         "skipped": list,
         "partial": bool,
+        "notes": list,
         "vectors": (dict, type(None)),
     },
     "status": {
@@ -322,6 +323,30 @@ def test_progress_and_warnings_stay_out_of_json_output(
     assert data["undecodable"] == ["latin.txt"]
     assert "Existing index cannot be reused" in captured.err
     assert "warning: latin.txt is not valid UTF-8" in captured.err
+
+
+def test_files_without_text_are_listed_under_notes_on_every_run(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    (docs_dir / "app.html").write_text("<body><script>draw()</script></body>", encoding="utf-8")
+    (docs_dir / "faq.jsonl").write_text('{"text": "Open daily."}\n{"q": "Where?"}\n', "utf-8")
+    (docs_dir / "blank.html").write_text(" \n", encoding="utf-8")
+    path = tmp_path / "index.json"
+    results = []
+    for _ in range(2):
+        assert main(["index", str(docs_dir), "--index", str(path), "--json"]) == 0
+        captured = capsys.readouterr()
+        results.append(json.loads(captured.out))
+        assert "warning: app.html: no visible text was found in it" in captured.err
+        assert "blank.html" not in captured.err
+    results.append(index_documents(docs_dir, path))
+    assert results[0]["added"] and not results[1]["added"] and results[1]["reused"]
+    for data in results:
+        check_shape(data, SHAPES["index"])
+        assert data["partial"] is False and data["skipped"] == []
+        assert [item["file"] for item in data["notes"]] == ["app.html", "faq.jsonl"]
+        assert all(set(item) == {"file", "note"} for item in data["notes"])
+        assert data["notes"][1]["note"] == "1 of 2 lines have no text in the field 'text'"
 
 
 @pytest.mark.parametrize(
