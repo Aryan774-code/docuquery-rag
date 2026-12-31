@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 - 2026-12-31
 
-`index --json` has a new key, so this has to be released as 0.6.0.
+`index --json` has a new key, `notes`.
 
 ### Security
 
