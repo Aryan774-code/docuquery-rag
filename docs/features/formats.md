@@ -175,10 +175,14 @@ $ docuquery search Fenwick --index formats.json --top-k 1 --json
 }
 ```
 
-- **The fields are stored in the index** (`jsonl_text_fields` and
-  `jsonl_title_field` in the index file) but they are not sticky: every run of
-  `index` uses the options it is given, or the defaults. When they differ from
-  the ones in the index, the `.jsonl` files are chunked again even though they
+- **The fields are remembered.** They are stored in the index
+  (`jsonl_text_fields` and `jsonl_title_field` in the index file), and a later
+  run of `index` without one of the options uses the stored value, also with
+  `--rebuild`, and says so. Give an option to change it;
+  `--jsonl-text-field text --jsonl-title-field title` goes back to the
+  defaults. An index file that is missing or cannot be read has nothing to
+  remember. (Version 0.5.0 went back to the defaults on every run.) When the
+  fields differ from the ones in the index, the `.jsonl` files are chunked again even though they
   did not change; all other files are still reused. The summary line counts
   such files as unchanged, as the second `index` run above shows, because the
   files are.

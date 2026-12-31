@@ -56,7 +56,7 @@ mistyped `--index`. If the file really is an old index that got damaged
 
 The index was written by another version of docuquery. Stored chunks are only
 valid for the version that made them, so build the index again:
-`docuquery index <dir>`. Versions 0.3.0 to 0.5.0 use format 4; indexes from 0.2.0 are
+`docuquery index <dir>`. Versions 0.3.0 to 0.5.1 use format 4; indexes from 0.2.0 are
 rebuilt automatically the first time you run `index`.
 
 ## "No indexed passage matches the question."

@@ -53,8 +53,10 @@ from docuquery.index import (
     IndexStatus,
     IndexUpdate,
     RetrievedChunk,
+    choose_jsonl_fields,
     index_status,
     is_index_file,
+    stored_jsonl_fields,
     update_index,
 )
 from docuquery.llm import (
@@ -226,14 +228,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="FIELD",
         help="field of a .jsonl record to index as its text; a dotted path reaches into "
-        "nested objects (default: text; can be given more than once)",
+        "nested objects (default: those of the existing index, else text; can be given "
+        "more than once)",
     )
     index_cmd.add_argument(
         "--jsonl-title-field",
-        default=DEFAULT_JSONL_TITLE_FIELD,
+        default=None,
         metavar="FIELD",
-        help="field of a .jsonl record to use as the heading of its chunks "
-        f"(default: {DEFAULT_JSONL_TITLE_FIELD}; '' for none)",
+        help="field of a .jsonl record to use as the heading of its chunks (default: "
+        f"the one of the existing index, else {DEFAULT_JSONL_TITLE_FIELD}; '' for none)",
     )
     index_cmd.add_argument("--json", action="store_true", help="print the result as JSON")
 
@@ -373,6 +376,12 @@ def format_hits(query: str, hits: Sequence[RetrievedChunk]) -> str:
     return "\n".join(lines)
 
 
+def _index_command(directory: Path, index_path: Path, options: str = "") -> str:
+    """The command that updates the index at ``index_path``, for a message."""
+    where = "" if index_path == DEFAULT_INDEX_PATH else f" --index {index_path.as_posix()}"
+    return f"docuquery index {directory.as_posix()}{where}{options}"
+
+
 def format_status(status: IndexStatus, index: DocIndex, index_path: Path, root: Path) -> str:
     """Render the result of ``docuquery status`` as plain text."""
     lines = [
@@ -387,7 +396,7 @@ def format_status(status: IndexStatus, index: DocIndex, index_path: Path, root: 
     lines.append("")
     if status.stale:
         lines.append(
-            f"The index is out of date. Run 'docuquery index {_line(root.as_posix())}' to update it."
+            f"The index is out of date. Run '{_line(_index_command(root, index_path))}' to update it."
         )
     else:
         lines.append(f"The index is up to date ({len(status.unchanged)} files).")
@@ -476,17 +485,21 @@ def _note(args: argparse.Namespace, message: str) -> None:
     print(message, file=sys.stderr if args.json else sys.stdout)
 
 
-def _load_previous(args: argparse.Namespace) -> DocIndex | None:
-    """Load the index to update, or explain why all files are chunked again."""
+def _load_previous(args: argparse.Namespace) -> tuple[DocIndex | None, JsonlFields | None]:
+    """Load the index to update, or explain why all files are chunked again.
+
+    Also returns the JSON Lines fields of the existing index, which are kept
+    even when nothing else of it can be reused.
+    """
     if args.rebuild:
-        return None
+        return None, stored_jsonl_fields(args.index_path)
     try:
         previous = DocIndex.load(args.index_path)
     except FileNotFoundError:
-        return None
+        return None, None
     except IndexFormatError as exc:
         _note(args, f"Existing index cannot be reused: {exc}. Rebuilding it.")
-        return None
+        return None, None
     old, new = (previous.chunk_size, previous.overlap), (args.chunk_size, args.overlap)
     if old != new:
         _note(
@@ -494,8 +507,21 @@ def _load_previous(args: argparse.Namespace) -> DocIndex | None:
             "Existing index cannot be reused: it was built with "
             f"--chunk-size {old[0]} --overlap {old[1]}. Rebuilding it.",
         )
-        return None
-    return previous
+        return None, previous.jsonl_fields
+    return previous, previous.jsonl_fields
+
+
+def _jsonl_fields(args: argparse.Namespace, stored: JsonlFields | None) -> JsonlFields:
+    """The JSON Lines fields for this run; says so when they come from the index."""
+    given = (args.jsonl_text_fields, args.jsonl_title_field)
+    fields = choose_jsonl_fields(stored, *given)
+    if fields != choose_jsonl_fields(None, *given):
+        _note(
+            args,
+            f"JSON Lines fields, as in the existing index: text {', '.join(fields.text)}; "
+            f"title {fields.title or '(none)'}.",
+        )
+    return fields
 
 
 def _print_update(update: IndexUpdate, index_path: Path, vectors: VectorUpdate | None) -> None:
@@ -562,17 +588,14 @@ def _run_index(args: argparse.Namespace) -> int:
         if not args.directory.is_dir():
             raise NotADirectoryError(f"not a directory: {args.directory.as_posix()}")
         embedder = None if args.embedder is None else _embedder(args.embedder, args)
-        jsonl_fields = (
-            JsonlFields(title=args.jsonl_title_field)
-            if args.jsonl_text_fields is None
-            else JsonlFields(tuple(args.jsonl_text_fields), args.jsonl_title_field)
-        )
+        choose_jsonl_fields(None, args.jsonl_text_fields, args.jsonl_title_field)  # are they usable?
+        previous, stored = _load_previous(args)
         update = update_index(
             args.directory,
-            _load_previous(args),
+            previous,
             chunk_size=args.chunk_size,
             overlap=args.overlap,
-            jsonl_fields=jsonl_fields,
+            jsonl_fields=_jsonl_fields(args, stored),
         )
         _warn_skipped(update.skipped)
         for source, note in update.ignored:
@@ -600,8 +623,9 @@ def _run_index(args: argparse.Namespace) -> int:
         elif stale is not None and stale.fingerprint != index_fingerprint(update.index):
             _warn(
                 f"the vectors in {vectors_path(args.index_path).as_posix()} no longer match "
-                f"the index; run 'docuquery index {args.directory.as_posix()} --embedder "
-                f"{stale.embedder}' before the next --hybrid search"
+                "the index; run '"
+                + _index_command(args.directory, args.index_path, f" --embedder {stale.embedder}")
+                + "' before the next --hybrid search"
             )
     except EmbeddingError as exc:
         _error(exc)
