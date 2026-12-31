@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from docuquery.htmlpage import HTML_EXTENSIONS, page_encoding
 from docuquery.structure import MARKDOWN_EXTENSIONS, Section, parse_with_code
 
 DEFAULT_CHUNK_SIZE = 120
@@ -237,16 +238,24 @@ def chunk_text(
     return chunks
 
 
-def decode_document(data: bytes) -> tuple[str, bool]:
+def decode_document(data: bytes, source: str = "") -> tuple[str, bool]:
     """Decode file contents as UTF-8 and return ``(text, is_valid)``.
 
-    A leading byte order mark is dropped and line endings become ``\\n``.
+    An HTML file, which is told by the extension of ``source``, that is not
+    valid UTF-8 is read in the character set it declares, if that is a known
+    one. A leading byte order mark is dropped and line endings become ``\\n``.
     Invalid bytes are replaced, in which case ``is_valid`` is false.
     """
+    encoding = "utf-8-sig"
     try:
-        text, is_valid = data.decode("utf-8-sig"), True
+        text, is_valid = data.decode(encoding), True
     except UnicodeDecodeError:
-        text, is_valid = data.decode("utf-8-sig", errors="replace"), False
+        if source.lower().endswith(HTML_EXTENSIONS):
+            encoding = page_encoding(data) or encoding
+        try:
+            text, is_valid = data.decode(encoding), True
+        except UnicodeDecodeError:
+            text, is_valid = data.decode(encoding, errors="replace"), False
     return text.replace("\r\n", "\n").replace("\r", "\n"), is_valid
 
 
@@ -294,11 +303,11 @@ def iter_documents(
 ) -> Iterator[tuple[str, str]]:
     """Yield ``(relative_posix_path, text)`` for each supported file under ``root``.
 
-    Uses the file order of :func:`iter_files`. Bytes that are not valid UTF-8
-    are replaced rather than aborting the run.
+    Uses the file order of :func:`iter_files`. Bytes that cannot be decoded
+    (:func:`decode_document`) are replaced rather than aborting the run.
 
     Raises:
         NotADirectoryError: if ``root`` is not an existing directory.
     """
     for source, path in iter_files(root, extensions):
-        yield source, decode_document(path.read_bytes())[0]
+        yield source, decode_document(path.read_bytes(), source)[0]

@@ -97,6 +97,8 @@ def index_payload(
     """The JSON object of ``docuquery index --json``.
 
     ``partial`` is true when at least one file was left out (see ``skipped``).
+    ``notes`` lists files with content that has no text to index: JSON Lines
+    records without the chosen fields, and HTML pages without visible text.
     ``vectors`` is ``None`` unless an embedder was used.
     """
     index = update.index
@@ -115,6 +117,7 @@ def index_payload(
         "undecodable": update.undecodable,
         "skipped": [{"file": name, "reason": reason} for name, reason in update.skipped],
         "partial": bool(update.skipped),
+        "notes": [{"file": name, "note": note} for name, note in update.ignored],
         "vectors": None
         if vectors is None
         else {

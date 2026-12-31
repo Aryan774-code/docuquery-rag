@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.6.0 - 2026-12-31
+
+`index --json` has a new key, `notes`.
+
+### Security
+
+- **Hidden text of an HTML page is no longer indexed**: elements with the
+  `hidden` attribute or an inline `display: none`. It could be found, and reach
+  the model, although a reader of the page never sees it. Text hidden in other
+  ways, such as by a style sheet, is still indexed. The first `index` run after
+  the upgrade reads the HTML files again; until then an existing index keeps
+  the hidden text.
+
+### Fixed
+
+- **The character set an HTML page declares is honoured** when the file is not
+  valid UTF-8. The accents of a `windows-1252` page used to be lost, so
+  `résumé` was not found in it. UTF-16 with a byte order mark is read as well.
+- **An HTML file without visible text is named in a warning.** It used to be
+  left out without a word.
+
+### Added
+
+- `index --json` and `index_documents()` list files that were read but have no
+  text to index under `notes`: `.jsonl` files with records without the chosen
+  fields, which only a warning mentioned, and HTML files without visible text.
+
 ## 0.5.1 - 2026-12-31
 
 ### Fixed

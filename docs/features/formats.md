@@ -38,6 +38,7 @@ Query: family ticket
 
 - **Text only.** Tags and comments are dropped, and so is everything inside
   `<script>`, `<style>`, `<template>`, `<svg>`, `<noscript>` and `<iframe>`.
+  Hidden elements are dropped too, [see below](#hidden-text-and-pages-without-text).
   Character references such as `&amp;` are decoded. Attributes are not read,
   so the `alt` text of an image and the address of a link are not indexed.
 - **Headings stay headings.** `<h1>` to `<h6>` start a new section. Their text
@@ -63,11 +64,34 @@ Query: family ticket
   browser, a `<script>` or `<svg>` that is never closed hides the rest of the
   page.
 
+- **The character set.** A file that is valid UTF-8 is read as UTF-8, whatever
+  it declares. Any other file is read in the character set named by a UTF-16
+  byte order mark, `<meta charset="...">` or `<meta http-equiv="Content-Type"
+  content="...">` in its first 8192 bytes. As on the web, `iso-8859-1` means
+  Windows-1252. If none is named, or an unknown one, or the bytes do not fit,
+  the invalid bytes are replaced and the usual "not valid UTF-8" warning is
+  printed.
+
+### Hidden text and pages without text
+
+An element with the `hidden` attribute or an inline `style="display: none"` is
+left out with everything in it, because a reader of the page does not see it
+and would not expect it in an answer. An inline `display` with another value
+wins over `hidden`, and `hidden="until-found"` is kept, as in a browser. The
+end of a hidden element is found by the rules browsers use for end tags that
+are left out, so `<li hidden>` ends at the next `<li>`.
+
+This is not a filter for hostile pages. Text hidden in any other way (a class
+or a style sheet, `visibility`, white on white, a tiny font, off the screen) is
+still indexed, and badly nested markup can be read differently than a browser
+reads it. See [SECURITY.md](../../SECURITY.md).
+
+An HTML file that has content but no visible text gives no chunk. A warning
+names it on every run, and `--json` lists it under `notes`; the exit code
+stays 0.
+
 Limits: no JavaScript is run, so a page that builds its text in the browser
-has none here. Text hidden by CSS or by the `hidden` attribute is indexed like
-any other text. Navigation bars and footers are text too. The file must be
-UTF-8; a `<meta charset>` that names another encoding is not honoured, and
-such a file gets the usual "not valid UTF-8" warning.
+has none here. Navigation bars and footers are text too.
 
 ## reStructuredText
 
@@ -188,7 +212,8 @@ $ docuquery search Fenwick --index formats.json --top-k 1 --json
   files are.
 - **A record without text** in the chosen fields is an empty document, like an
   empty file: it produces no chunk and does not change the exit code. One
-  warning per file says how many there are, on every run.
+  warning per file says how many there are, on every run, and `--json` lists
+  the file under `notes`.
 - **A line that is not a JSON object** (not JSON at all, or a list, a string, a
   number) is left out. The other lines are indexed, the file is listed under
   `skipped` with the line numbers (the first five), `partial` is true and the
@@ -220,6 +245,7 @@ warning: skipped catalogue.jsonl: 1 of 4 lines is not a JSON object and was left
     }
   ],
   "partial": true,
+  "notes": [],
   "vectors": null
 }
 ```
@@ -251,6 +277,10 @@ returns the chunks `index` stores.
   They are now indexed, and `status` counts them. The first `index` run after
   an upgrade lists them as added; chunks of `.txt` and `.md` files are reused
   as before, and the index format is still version 4.
+- HTML files indexed by version 0.5.1 or older are read again by the first
+  `index` run after an upgrade, although they did not change, so hidden text
+  leaves the index. Until that run it is still there, and `status` does not
+  say so. The summary line counts these files as unchanged.
 - `--index` may no longer be a path with one of these extensions inside the
   document folder, for the same reason it may not be a `.md` path there.
 - The message for a folder without content now ends with
@@ -262,7 +292,7 @@ No new codes. For `index`:
 
 | Code | When, for the new formats |
 | --- | --- |
-| 0 | Index written. Records without text and files that produced no chunks are not errors. |
+| 0 | Index written. Records without text and files that produced no chunks are not errors; `--json` lists them under `notes`. |
 | 1 | No file of any supported kind produced a chunk; nothing was written. |
 | 2 | An empty `--jsonl-text-field` name, like any other bad option value. |
 | 3 | Index written, but at least one `.jsonl` line that is not a JSON object was left out. |

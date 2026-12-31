@@ -51,6 +51,10 @@ server you name, or runs a local model.
   harder, not impossible. If you index text written by someone you do not
   trust, do not trust the model's answer about it, and do not feed that answer
   to anything that acts on it.
+- **Text that a page hides.** HTML elements with the `hidden` attribute or an
+  inline `display: none` are not indexed. Text hidden in any other way, for
+  example by a style sheet, is, and can reach the model without anyone having
+  seen it on the page.
 - **`--json` output.** JSON output contains document text unchanged (in JSON
   escaping). A program that prints those strings to a terminal has to escape
   them itself.
