@@ -87,7 +87,7 @@ $ docuquery index examples/docs --index index.json --json
 | `undecodable` | list of strings | Files that are not valid UTF-8, nor, for an HTML file, in the character set it declares; they were indexed with the invalid bytes replaced. |
 | `skipped` | list of objects | Files that were left out, each with `file` and `reason`. A `.jsonl` file with lines that are not JSON objects is listed too; its other lines are indexed. |
 | `partial` | boolean | True when `skipped` is not empty. The exit code is then 3. |
-| `notes` | list of objects | Files that were read but have content without text to index, each with `file` and `note`: a `.jsonl` file with records that have no text in the chosen fields, or an HTML file without visible text. Listed on every run, also when the file is unchanged. Not an error: `partial` and the exit code do not depend on it. New after 0.5.1. |
+| `notes` | list of objects | Files that were read but have content without text to index, each with `file` and `note`: a `.jsonl` file with records that have no text in the chosen fields, or an HTML file without visible text. Listed on every run, also when the file is unchanged. Not an error: `partial` and the exit code do not depend on it. New in 0.6.0. |
 | `vectors` | object or null | Null unless `--embedder` was given. Otherwise `path` (the vectors file), `embedder` (its name), `dimension` (the vector length), `embedded` (chunks sent to the embedder in this run) and `reused` (chunks whose stored vector was kept). |
 
 ### `docuquery status [directory] --json`

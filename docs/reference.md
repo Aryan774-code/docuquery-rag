@@ -1,6 +1,6 @@
 # Reference
 
-Every command, option, setting and exit code of docuquery 0.5.1, followed by
+Every command, option, setting and exit code of docuquery 0.6.0, followed by
 the rules for chunks, terms and scores. The JSON output and the exit codes are
 a contract for other programs; [integration.md](integration.md) has every key. A test fails when a command line
 option exists that this page does not mention.
