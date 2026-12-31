@@ -286,7 +286,7 @@ The checks that run in CI are listed in [CONTRIBUTING.md](CONTRIBUTING.md).
 - The index does not update itself. `ask` and `search` do not check whether the
   documents have changed. Run `docuquery status` to see what changed.
 - Only `.txt`, `.md`, [HTML, `.rst` and `.jsonl`](docs/features/formats.md) files are
-  read, as UTF-8; `index` warns about other encodings and replaces invalid bytes.
+  read, as UTF-8 or, in HTML, the declared character set; `index` warns about others.
 
 ## Stability
 
