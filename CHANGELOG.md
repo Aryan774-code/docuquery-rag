@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Updating an index no longer drops its JSON Lines records.** After
+  `index docs --jsonl-text-field summary`, the update `status` advises,
+  `docuquery index docs`, went back to the field `text`, removed every record
+  without one and ended with exit code 0. The fields stored in the index are
+  now used unless others are given, also with `--rebuild`, and the run says so.
+  The same goes for `index_documents()`, whose `jsonl_text_fields` and
+  `jsonl_title_field` now default to `None`. To go back to the defaults, give
+  `--jsonl-text-field text --jsonl-title-field title`.
+- **The update command that `status` and the vectors warning print names the
+  index** when it is not in the default place. Without `--index PATH` the
+  command wrote a second index and left the old one out of date.
+
 ## 0.5.0 - 2026-12-31
 
 ### Added
