@@ -82,4 +82,5 @@ The maintainer sets `docuquery.__version__`, closes the changelog section with
 the date and pushes a tag `vX.Y.Z`. The release workflow first runs the whole
 test workflow on the tag and stops if anything fails. Then it checks that the tag
 matches the version, builds the wheel and the source archive, and attaches
-them to a GitHub Release.
+them to a GitHub Release. If that release was already published by hand, the
+workflow leaves it as it is and only adds the files it lacks.
