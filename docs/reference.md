@@ -31,8 +31,8 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
 | `--overlap N` | `30` | Maximum words shared by neighbouring chunks. Must be less than `--chunk-size`. |
 | `--rebuild` | off | Chunk every file again instead of reusing unchanged ones. |
 | `--force` | off | Replace the file at `--index` even if it is not a docuquery index. |
-| `--jsonl-text-field FIELD` | `text` | Field of a `.jsonl` record to index as its text, as a key or a dotted path. Can be given more than once. |
-| `--jsonl-title-field FIELD` | `title` | Field of a `.jsonl` record to use as the heading of its chunks. `''` for none. |
+| `--jsonl-text-field FIELD` | as in the existing index, else `text` | Field of a `.jsonl` record to index as its text, as a key or a dotted path. Can be given more than once. |
+| `--jsonl-title-field FIELD` | as in the existing index, else `title` | Field of a `.jsonl` record to use as the heading of its chunks. `''` for none. |
 | `--embedder NAME` | none | Also store embedding vectors for hybrid search: `http:<model>` or `sentence-transformers:<model>`. See [Hybrid search](#hybrid-search). |
 | `--embeddings-url URL` | `DOCUQUERY_EMBEDDINGS_URL` | Address of the OpenAI-compatible embeddings server, for an `http:` embedder. |
 | `--json` | off | Print the result as JSON; progress lines then go to stderr. |
@@ -45,7 +45,8 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
 - `--index` may not be a path inside `directory` that ends like a document
   (`.txt`, `.md`, `.html`, `.htm`, `.rst` or `.jsonl`).
 - A run with other `--jsonl-` fields than the index was built with chunks the
-  `.jsonl` files again. The fields are not remembered: give them on every run.
+  `.jsonl` files again. The fields are remembered: an option that is not given
+  keeps the value stored in the index, also with `--rebuild`.
 - A file that cannot be read, or a symbolic link that leads outside
   `directory`, is left out with a warning. A file that is not valid UTF-8 is
   indexed with the invalid bytes replaced, also with a warning. When a file
