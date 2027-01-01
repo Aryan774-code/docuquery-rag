@@ -9,7 +9,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from docuquery.bm25 import BM25Index
@@ -28,7 +28,7 @@ from docuquery.text import tokenize
 
 # Raise this whenever the file layout, the chunker or the tokenizer changes:
 # incremental updates reuse stored chunks and terms only within one version.
-FORMAT_VERSION = 4
+FORMAT_VERSION = 5
 # Goes up when the same HTML file gives other text than before: the chunks of an
 # index with a lower number are then not reused for HTML files.
 HTML_READER = 2
@@ -283,10 +283,18 @@ def choose_jsonl_fields(
 
 
 def stored_jsonl_fields(path: Path) -> JsonlFields | None:
-    """The JSON Lines fields of the index at ``path``, or None if it cannot be read."""
+    """The JSON Lines fields of the index at ``path``, or None if it cannot be read.
+
+    An index of another format version has them too, so an upgrade keeps them.
+    """
     try:
-        return DocIndex.load(path).jsonl_fields
-    except (OSError, IndexFormatError):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if "format_version" not in data:
+            return None
+        if data["format_version"] == FORMAT_VERSION:
+            return DocIndex.from_dict(data).jsonl_fields
+        return _stored_jsonl_fields(data)
+    except (AttributeError, OSError, RecursionError, TypeError, ValueError):
         return None
 
 
@@ -310,8 +318,8 @@ class IndexUpdate:
     compatible previous index every file is listed in ``added``. ``undecodable``
     lists files that could not be decoded and were indexed with replacements.
     ``skipped`` lists ``(file, reason)`` for files that were left out: files
-    that could not be read and links that lead out of the document folder, and
-    JSON Lines files of which some lines are not JSON objects (the other lines
+    that could not be read, folders that could not be listed, links that lead
+    out of the document folder, and JSON Lines files of which some lines are not JSON objects (the other lines
     of such a file are indexed). ``ignored`` lists ``(file, note)`` for JSON
     Lines files with records that have no text in the chosen fields, and for
     HTML files without visible text; that is not an error.
@@ -333,8 +341,9 @@ def _read_files(
 ) -> Iterator[tuple[str, bytes]]:
     """Yield ``(source, bytes)`` for each readable document under ``root``.
 
-    Files that cannot be read, and links that lead out of ``root``, are added
-    to ``skipped`` with the reason instead of ending the run.
+    Files that cannot be read, folders that cannot be listed, and links that
+    lead out of ``root``, are added to ``skipped`` with the reason instead of
+    ending the run.
     """
     for source, path in iter_files(root, on_skip=lambda name, why: skipped.append((name, why))):
         try:
@@ -442,8 +451,9 @@ def build_index(
 class IndexStatus:
     """How the files in a folder compare with the files an index was built from.
 
-    ``skipped`` lists ``(file, reason)`` for files that could not be compared.
-    They count as removed if the index contains them.
+    ``skipped`` lists ``(file, reason)`` for files that could not be compared,
+    and for folders that could not be listed. Files of the index that are
+    skipped, or are in such a folder, count as removed.
     """
 
     changed: list[str] = field(default_factory=list)
@@ -456,6 +466,16 @@ class IndexStatus:
     def stale(self) -> bool:
         """Whether any file was changed, added or removed since the index was built."""
         return bool(self.changed or self.added or self.removed)
+
+    @property
+    def unreadable(self) -> list[str]:
+        """The files in ``removed`` that were skipped or are in a folder that was."""
+        names = {name for name, _ in self.skipped}
+        return [
+            source
+            for source in self.removed
+            if source in names or any(str(up) in names for up in PurePosixPath(source).parents)
+        ]
 
     def to_dict(self) -> dict[str, Any]:
         """Serialise the comparison to a JSON-compatible dict."""

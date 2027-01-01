@@ -267,8 +267,8 @@ def index_fingerprint(index: DocIndex) -> str:
     """A digest of what the chunks of ``index`` were made from.
 
     It changes when a file changes, is added or removed, and when the chunk
-    settings or the index format change. Vectors are only used with the index
-    whose fingerprint they carry.
+    settings or the index format change. Vectors are only used with an index
+    of the same fingerprint and the same chunk texts (:meth:`VectorStore.fits`).
     """
     parts = [FORMAT_VERSION, index.chunk_size, index.overlap, len(index.chunks)]
     payload = json.dumps([parts, sorted(index.files.items())], ensure_ascii=True)
@@ -400,6 +400,16 @@ class VectorStore:
             raise VectorStoreError(f"vectors file is not valid JSON: {exc}") from exc
         return cls.from_dict(data)
 
+    def fits(self, index: DocIndex) -> bool:
+        """Whether the vectors were made from the chunks that ``index`` has now.
+
+        The same files can give other chunks, for example with other JSON Lines
+        fields, so the text of every chunk is compared too.
+        """
+        return self.fingerprint == index_fingerprint(index) and self.keys == [
+            _key(embedding_text(chunk)) for chunk in index.chunks
+        ]
+
     def check(self, index: DocIndex, embedder_name: str) -> None:
         """Make sure the vectors belong to ``index`` and were made by ``embedder_name``.
 
@@ -412,7 +422,7 @@ class VectorStore:
                 f"{embedder_name!r}; search with the same embedder, or run "
                 f"'docuquery index <dir> --embedder {embedder_name}' to make new vectors"
             )
-        if self.fingerprint != index_fingerprint(index) or len(self.vectors) != len(index.chunks):
+        if not self.fits(index):
             raise VectorStoreError(
                 "the vectors are out of date: the index was rebuilt after they were made; "
                 f"run 'docuquery index <dir> --embedder {self.embedder}' to update them"
