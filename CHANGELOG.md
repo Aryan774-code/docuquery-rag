@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.7.0 - 2027-01-01
+
+**The index has to be rebuilt.** Run `docuquery index <dir>` once after the
+upgrade, with `--embedder` if you use `--hybrid`. Until then `ask`, `search`,
+`status` and `eval` stop with exit code 2 and say so. The JSON Lines fields are
+kept, and vectors of text that did not change are reused.
+
+### Changes you may notice
+
+- **Contractions no longer leave stray words behind.** "I've lost my password"
+  searched for "ve" and could rank a page with "we've" above the one about
+  passwords. "I've" now counts as "I", "isn't" as "is" and "won't" as "will", in
+  documents and questions, with a straight or a curly apostrophe. A search for
+  the word "re" still works. Scores of texts with contractions change. The index
+  file format is now version 5.
+- **A folder that cannot be listed is reported**, like a file that cannot be read:
+  a warning, an entry in `skipped` and exit code 3. Its documents used to vanish
+  from the index with exit code 0 and no word.
+- `status` says how many of the removed files are only unreadable, because the
+  update it advises drops them from the index.
+
+### Fixed
+
+- **`--hybrid` no longer uses vectors of other text.** After `index` with another
+  `--jsonl-text-field` and without `--embedder`, the old vectors were used although
+  they belonged to the old field. `index` now warns, and `--hybrid` stops with
+  exit code 2 until the vectors are updated.
+- **`cited` in `ask --json` lists only the passages that were quoted.** A mark
+  such as `[2]` inside a quoted sentence was taken for a citation by the offline
+  answerer. Nothing changes for `--llm anthropic`.
+
 ## 0.6.0 - 2026-12-31
 
 `index --json` has a new key, `notes`.
