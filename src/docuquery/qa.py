@@ -38,7 +38,8 @@ class Answer:
     before it was finished, and ``stop_reason`` is the reason the client gives
     for stopping (``None`` for clients that have none). ``usage`` holds the
     token counts the client reports, if any. ``mode`` is ``"bm25"`` or
-    ``"hybrid"``, the kind of search that found the sources.
+    ``"hybrid"``, the kind of search that found the sources. ``used`` holds the
+    ranks of the sources the client says it used; ``None`` if it does not say.
     """
 
     question: str
@@ -49,11 +50,18 @@ class Answer:
     stop_reason: str | None = None
     usage: dict[str, int] | None = None
     mode: str = "bm25"
+    used: tuple[int, ...] | None = None
 
     @property
     def cited(self) -> list[RetrievedChunk]:
-        """The sources whose number the answer cites, such as ``[2]``, best first."""
-        ranks = cited_ranks(self.text, [source.rank for source in self.sources])
+        """The sources the answer rests on, best first.
+
+        They are the ones in ``used``, or else those whose number the text
+        cites, such as ``[2]``.
+        """
+        ranks: Sequence[int] | None = self.used
+        if ranks is None:
+            ranks = cited_ranks(self.text, [source.rank for source in self.sources])
         return [source for source in self.sources if source.rank in ranks]
 
     def to_dict(self) -> dict[str, Any]:
@@ -100,6 +108,7 @@ def ask(
     text = client.answer(question, hits)
     stop_reason = getattr(client, "last_stop_reason", None)
     usage = getattr(client, "last_usage", None)
+    used = getattr(client, "last_cited", None)
     return Answer(
         question=question,
         text=text,
@@ -109,4 +118,5 @@ def ask(
         stop_reason=stop_reason if isinstance(stop_reason, str) else None,
         usage=dict(usage) if isinstance(usage, dict) else None,
         mode=mode,
+        used=used if isinstance(used, tuple) else None,
     )

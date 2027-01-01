@@ -91,6 +91,10 @@ class ExtractiveClient:
     Sentences with no overlap are never returned, and neither are very short
     fragments (headings), sentences that are themselves questions, or lines of
     fenced code in Markdown sources.
+
+    After each call :attr:`last_cited` holds the ranks of the chunks that were
+    quoted. A quoted sentence can itself contain text such as ``[2]``, so the
+    answer alone does not tell.
     """
 
     name = "extractive"
@@ -100,9 +104,11 @@ class ExtractiveClient:
             raise ValueError("max_sentences must be positive")
         self.max_sentences = max_sentences
         self.min_words = min_words
+        self.last_cited: tuple[int, ...] = ()
 
     def answer(self, question: str, contexts: Sequence[RetrievedChunk]) -> str:
         """Return up to ``max_sentences`` cited sentences, one per line."""
+        self.last_cited = ()
         query_terms = set(tokenize(question))
         if not query_terms or not contexts:
             return NO_ANSWER
@@ -133,9 +139,9 @@ class ExtractiveClient:
         if not candidates:
             return NO_ANSWER
         candidates.sort(key=lambda item: (-item[0], item[1], item[2]))
-        return "\n".join(
-            f"{sentence} [{rank}]" for _, rank, _, sentence in candidates[: self.max_sentences]
-        )
+        best = candidates[: self.max_sentences]
+        self.last_cited = tuple(sorted({rank for _, rank, _, _ in best}))
+        return "\n".join(f"{sentence} [{rank}]" for _, rank, _, sentence in best)
 
 
 def build_user_prompt(

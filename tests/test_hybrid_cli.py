@@ -194,6 +194,29 @@ def test_vectors_from_before_a_reindex_are_refused_with_a_rebuild_message(
     assert main(["search", "loaf", "--index", str(index_path)]) == 0
 
 
+def test_vectors_of_other_json_lines_fields_are_refused(
+    tmp_path: Path, index_path: Path, stub: EmbeddingsStub, capsys: pytest.CaptureFixture[str]
+):
+    """The files are the same and the number of chunks too, but not their text."""
+    docs = tmp_path / "records"
+    docs.mkdir()
+    record = {"text": "refund billing invoice", "summary": "login password reset"}
+    (docs / "tickets.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert build(docs, index_path, stub) == 0
+    search = ["search", "password", "--index", str(index_path), "--hybrid",
+              "--embeddings-url", stub.url]
+    assert main(search) == 0
+    capsys.readouterr()
+
+    fields = ["--jsonl-text-field", "summary"]
+    assert main(["index", str(docs), "--index", str(index_path), *fields]) == 0
+    assert "no longer match the index" in capsys.readouterr().err
+    assert main(search) == 2
+    assert "the vectors are out of date" in capsys.readouterr().err
+    assert build(docs, index_path, stub) == 0
+    assert main(search) == 0
+
+
 def test_another_embedder_or_vector_length_is_a_clear_error(
     docs_dir: Path, index_path: Path, stub: EmbeddingsStub, capsys: pytest.CaptureFixture[str]
 ):

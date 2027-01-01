@@ -15,6 +15,13 @@ from collections.abc import Iterable
 from docuquery.structure import FENCE_RE, ends_sentence
 
 _WORD_RE = re.compile(r"[^\W_]+")
+# What is left of a contraction, after an apostrophe that is straight or curly:
+# "I've" is "i" and "isn't" is "is". The "s" of "it's" and "Paris's" is a stopword.
+_NEGATED = {"can": "can", "won": "will", "shan": "shall", "ain": "is"}
+_NEGATED_RE = re.compile(rf"(?<![^\W_])({'|'.join(_NEGATED)})['\u2019]t(?![^\W_])")
+_CONTRACTION_END_RE = re.compile(
+    r"(?<=[^\W\d_])(?:n['\u2019]t|['\u2019](?:d|ll|m|re|ve))(?![^\W_])"
+)
 _ITEM_START_RE = re.compile(r"^\s*(?:[-*+>]|\d+[.)])\s")
 _HEADING_LINE_RE = re.compile(r"^ {0,3}#{1,6}[ \t].*$")
 _RULE_LINE_RE = re.compile(r"^ {0,3}(?:=+|-{2,}|\*{3,}|_{3,})[ \t]*$")
@@ -100,16 +107,24 @@ def _find_words(text: str) -> list[str]:
     return re.findall(rf"[^\W_](?:[^\W_]|[{re.escape(marks)}])*", text)
 
 
+def _expand_contractions(text: str) -> str:
+    """Reduce every contraction in case-folded ``text`` to its first word."""
+    text = _NEGATED_RE.sub(lambda match: _NEGATED[match[1]], text)
+    return _CONTRACTION_END_RE.sub("", text)
+
+
 def tokenize(text: str, *, keep_stopwords: bool = False) -> list[str]:
     """Split ``text`` into case-folded, stemmed index terms.
 
     Words are runs of Unicode letters and digits, with any combining marks.
     Composed and decomposed forms of a letter give the same term, and so do
-    spellings that differ only in case ("STRASSE" and "straße"). Stopwords are
-    dropped unless ``keep_stopwords`` is true.
+    spellings that differ only in case ("STRASSE" and "straße"). A contraction
+    counts as its first word: "I've" gives "i" and "doesn't" gives "does".
+    Stopwords are dropped unless ``keep_stopwords`` is true.
     """
     tokens: list[str] = []
-    for raw in _find_words(unicodedata.normalize("NFC", text.casefold())):
+    folded = unicodedata.normalize("NFC", text.casefold())
+    for raw in _find_words(_expand_contractions(folded)):
         if not keep_stopwords and raw in STOPWORDS:
             continue
         tokens.append(stem(raw))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
@@ -259,6 +260,31 @@ def decode_document(data: bytes, source: str = "") -> tuple[str, bool]:
     return text.replace("\r\n", "\n").replace("\r", "\n"), is_valid
 
 
+def _entries(root: Path, on_error: Callable[[Path, OSError], None]) -> Iterator[Path]:
+    """Yield everything under ``root`` that is not hidden, in no particular order.
+
+    Links to folders are not followed. ``on_error`` is called for each folder
+    that cannot be listed; nothing of it is yielded.
+    """
+    pending = [root]
+    while pending:
+        folder = pending.pop()
+        try:
+            with os.scandir(folder) as entries:
+                found = [entry for entry in entries if not entry.name.startswith(".")]
+        except OSError as exc:
+            on_error(folder, exc)
+            continue
+        for entry in found:
+            path = folder / entry.name
+            yield path
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+            except OSError:
+                continue
+
+
 def iter_files(
     root: Path,
     extensions: tuple[str, ...] = SUPPORTED_EXTENSIONS,
@@ -271,7 +297,9 @@ def iter_files(
 
     A symbolic link is only followed if it leads to a file inside ``root``.
     A link that leads anywhere else is not yielded; ``on_skip`` is called with
-    its relative path and the reason instead.
+    its relative path and the reason instead. The same goes for a folder that
+    cannot be listed (``.`` is ``root`` itself) and for a file in a folder that
+    may be listed but not entered.
 
     Raises:
         NotADirectoryError: if ``root`` is not an existing directory.
@@ -279,12 +307,24 @@ def iter_files(
     if not root.is_dir():
         raise NotADirectoryError(f"not a directory: {root}")
     real_root = root.resolve()
-    for path in sorted(root.rglob("*")):
-        relative = path.relative_to(root)
-        if any(part.startswith(".") for part in relative.parts):
-            continue
+
+    def skip(path: Path, reason: str) -> None:
+        if on_skip is not None:
+            on_skip(path.relative_to(root).as_posix(), reason)
+
+    def skip_folder(folder: Path, error: OSError) -> None:
+        skip(folder, f"the folder cannot be listed ({error.strerror or type(error).__name__})")
+
+    for path in sorted(_entries(root, skip_folder)):
         if path.suffix.lower() not in extensions:
             continue
+        try:
+            path.stat()  # is_file() hides a refusal from Python 3.14 on
+        except PermissionError as exc:
+            skip(path, f"it cannot be read ({exc.strerror or type(exc).__name__})")
+            continue
+        except OSError:
+            pass
         try:
             if not path.is_file():
                 continue
@@ -292,10 +332,9 @@ def iter_files(
         except (OSError, RuntimeError):  # for example a loop of links
             inside = False
         if not inside:
-            if on_skip is not None:
-                on_skip(relative.as_posix(), "it resolves to a file outside the document folder")
+            skip(path, "it resolves to a file outside the document folder")
             continue
-        yield relative.as_posix(), path
+        yield path.relative_to(root).as_posix(), path
 
 
 def iter_documents(

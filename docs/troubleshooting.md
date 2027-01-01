@@ -56,8 +56,10 @@ mistyped `--index`. If the file really is an old index that got damaged
 
 The index was written by another version of docuquery. Stored chunks are only
 valid for the version that made them, so build the index again:
-`docuquery index <dir>`. Versions 0.3.0 to 0.6.0 use format 4; indexes from 0.2.0 are
-rebuilt automatically the first time you run `index`.
+`docuquery index <dir>`. Version 0.7.0 uses format 5 and versions 0.3.0 to 0.6.0
+use format 4; an older index is rebuilt automatically the first time you run
+`index`, with the JSON Lines fields it had. If you use `--hybrid`, give `--embedder`
+in that run as well. Vectors of text that did not change are reused.
 
 ## "No indexed passage matches the question."
 
@@ -139,6 +141,14 @@ export it as text.
 A symbolic link in the folder points outside it. Such links are never
 followed. Copy the file into the folder if you want it indexed.
 
+## "warning: skipped ...: it cannot be read" or "the folder cannot be listed"
+
+You have no permission for that file or folder, or it is on a drive that is not
+there now. `index` leaves it out, drops what the index held of it and exits with
+3. `status` counts the same files as removed and says how many of them it could
+not read. To keep them in the index, make them readable before you run `index`;
+if you already ran it, make them readable and run it again.
+
 ## "ANTHROPIC_API_KEY is not set" or "the 'anthropic' package is not installed"
 
 Both only concern `--llm anthropic`. Install the extra with
@@ -150,8 +160,8 @@ Everything else works without them.
 `--hybrid` needs vectors that were made for the current index by the embedder
 you are searching with. Each message names the command that makes them:
 `docuquery index <dir> --embedder <name>`, with the same `--embeddings-url`.
-Run it after every `docuquery index` that changed the documents; `index`
-without `--embedder` does not update vectors and warns when it leaves stale
+Run it after every `docuquery index` that changed the documents or the
+JSON Lines fields; `index` without `--embedder` does not update vectors and warns when it leaves stale
 ones behind. Search without `--hybrid` is never affected.
 
 ## "the embeddings server at ... could not be reached" or "answered HTTP ..."
@@ -172,7 +182,7 @@ to set it for docuquery; `--base-url` overrides it.
 
 ## `index` exits with 3
 
-The index was written, but at least one file was left out. The warnings on
+The index was written, but at least one file or folder was left out. The warnings on
 stderr, and `skipped` in `--json` output, say which and why.
 
 ## "warning: the answer was cut off at the limit of ... tokens"

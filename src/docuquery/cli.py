@@ -40,7 +40,6 @@ from docuquery.embeddings import (
     VectorStoreError,
     VectorUpdate,
     build_vectors,
-    index_fingerprint,
     make_embedder,
     vectors_path,
 )
@@ -398,6 +397,11 @@ def format_status(status: IndexStatus, index: DocIndex, index_path: Path, root: 
         lines.append(
             f"The index is out of date. Run '{_line(_index_command(root, index_path))}' to update it."
         )
+        if status.unreadable:
+            lines.append(
+                f"That also drops {len(status.unreadable)} indexed files that could not be read "
+                "(see the warnings). Make them readable first to keep them."
+            )
     else:
         lines.append(f"The index is up to date ({len(status.unchanged)} files).")
     return "\n".join(lines)
@@ -499,7 +503,7 @@ def _load_previous(args: argparse.Namespace) -> tuple[DocIndex | None, JsonlFiel
         return None, None
     except IndexFormatError as exc:
         _note(args, f"Existing index cannot be reused: {exc}. Rebuilding it.")
-        return None, None
+        return None, stored_jsonl_fields(args.index_path)
     old, new = (previous.chunk_size, previous.overlap), (args.chunk_size, args.overlap)
     if old != new:
         _note(
@@ -620,7 +624,7 @@ def _run_index(args: argparse.Namespace) -> int:
         update.index.save(args.index_path)
         if vectors is not None:
             vectors.store.save(vectors_path(args.index_path))
-        elif stale is not None and stale.fingerprint != index_fingerprint(update.index):
+        elif stale is not None and not stale.fits(update.index):
             _warn(
                 f"the vectors in {vectors_path(args.index_path).as_posix()} no longer match "
                 "the index; run '"

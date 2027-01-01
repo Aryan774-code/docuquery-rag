@@ -226,7 +226,7 @@ def index_documents(
             previous = DocIndex.load(target)
         except (FileNotFoundError, IndexFormatError):
             previous = None
-        stored = None if previous is None else previous.jsonl_fields
+        stored = stored_jsonl_fields(target) if previous is None else previous.jsonl_fields
         if embedder is not None:
             try:
                 old_vectors = VectorStore.load(vectors_path(target))

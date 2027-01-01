@@ -204,8 +204,8 @@ $ docuquery search Fenwick --index formats.json --top-k 1 --json
   run of `index` without one of the options uses the stored value, also with
   `--rebuild`, and says so. Give an option to change it;
   `--jsonl-text-field text --jsonl-title-field title` goes back to the
-  defaults. An index file that is missing or cannot be read has nothing to
-  remember. (Version 0.5.0 went back to the defaults on every run.) When the
+  defaults. An index of an older version is rebuilt with the fields it has. An
+  index file that is missing or cannot be read has nothing to remember. (Version 0.5.0 went back to the defaults on every run.) When the
   fields differ from the ones in the index, the `.jsonl` files are chunked again even though they
   did not change; all other files are still reused. The summary line counts
   such files as unchanged, as the second `index` run above shows, because the
@@ -276,7 +276,8 @@ returns the chunks `index` stores.
 - Files ending in `.html`, `.htm`, `.rst` or `.jsonl` used to be passed over.
   They are now indexed, and `status` counts them. The first `index` run after
   an upgrade lists them as added; chunks of `.txt` and `.md` files are reused
-  as before, and the index format is still version 4.
+  as before if the index was written by version 0.7.0 or later. An older index is
+  built again as a whole.
 - HTML files indexed by version 0.5.1 or older are read again by the first
   `index` run after an upgrade, although they did not change, so hidden text
   leaves the index. Until that run it is still there, and `status` does not

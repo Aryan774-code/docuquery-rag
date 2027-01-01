@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -466,3 +467,48 @@ def test_exit_codes_are_the_documented_ones(
     ]
     assert "garden.md" not in DocIndex.load(partial).files
     check_documented("index", data["skipped"][0])
+
+
+def test_a_folder_that_cannot_be_listed_is_in_skipped(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    path = tmp_path / "index.json"
+    assert main(["index", str(docs_dir), "--index", str(path)]) == 0
+    scandir = os.scandir
+
+    def deny_kitchen(folder="."):
+        if isinstance(folder, (str, os.PathLike)) and Path(folder).name == "kitchen":
+            raise PermissionError(13, "Permission denied", str(folder))
+        return scandir(folder)
+
+    monkeypatch.setattr(os, "scandir", deny_kitchen)
+    capsys.readouterr()
+    skipped = [{"file": "kitchen", "reason": "the folder cannot be listed (Permission denied)"}]
+    assert main(["status", str(docs_dir), "--index", str(path), "--json"]) == 1
+    status = json.loads(capsys.readouterr().out)
+    assert (status["skipped"], status["removed"]) == (skipped, ["kitchen/bread.txt"])
+    assert main(["index", str(docs_dir), "--index", str(path), "--json"]) == 3
+    update = json.loads(capsys.readouterr().out)
+    assert (update["skipped"], update["partial"]) == (skipped, True)
+    assert update["removed"] == ["kitchen/bread.txt"]
+
+
+def test_cited_holds_only_the_passages_that_were_quoted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "limits.md").write_text(
+        "# Limits\n\nThe upload limit is 40 megabytes per file [2].\n", encoding="utf-8"
+    )
+    (docs / "garden.md").write_text("# Upload\n\nWhich photos can I upload?\n", encoding="utf-8")
+    path = tmp_path / "index.json"
+    assert main(["index", str(docs), "--index", str(path)]) == 0
+    capsys.readouterr()
+    question = "What is the upload limit per file?"
+    assert main(["ask", question, "--index", str(path), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["answer"] == "The upload limit is 40 megabytes per file [2]. [1]"
+    assert [passage["source"] for passage in data["sources"]] == ["limits.md", "garden.md"]
+    assert data["cited"] == data["sources"][:1]

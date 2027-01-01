@@ -913,6 +913,24 @@ def test_an_index_that_cannot_be_read_has_no_fields_to_keep(records):
     assert stored() == (JsonlFields(), [])
 
 
+def test_the_fields_survive_a_new_index_format(records, capsys):
+    path = Path(".docuquery/index.json")
+    old = json.dumps({**json.loads(path.read_text("utf-8")), "format_version": 4})
+    for argv in (["index", "docs"], ["index", "docs", "--rebuild"]):
+        path.write_text(old, "utf-8")
+        assert main(argv) == 0
+        assert stored() == KEPT
+    path.write_text(old, "utf-8")
+    capsys.readouterr()
+    assert main(["index", "docs"]) == 0
+    out = capsys.readouterr().out
+    assert "Existing index cannot be reused: unsupported index format 4" in out
+    assert "JSON Lines fields, as in the existing index: text summary; title name." in out
+    path.write_text(old, "utf-8")
+    index_documents("docs", path)
+    assert stored() == KEPT
+
+
 def test_index_documents_keeps_the_fields_too(records):
     path = Path(".docuquery/index.json")
     for rebuild in (False, True):
