@@ -221,6 +221,31 @@ def test_ask_returns_answer_with_sources(index: DocIndex):
     assert payload["sources"][0]["citation"].startswith("garden.md:")
 
 
+def test_the_marks_in_a_quoted_sentence_are_not_citations(index: DocIndex):
+    client = ExtractiveClient(max_sentences=2)
+    hits = [
+        retrieved("The pump needs oil, see [1] and [3].", rank=2),
+        retrieved("Nothing about it here.", rank=1),
+        retrieved("The pump runs at night.", rank=3),
+    ]
+    client.answer("When does the pump need oil?", hits)
+    assert client.last_cited == (2, 3)
+    client.answer("zebra", hits)
+    assert client.last_cited == ()
+
+
+def test_the_citations_of_another_client_are_read_from_its_text(index: DocIndex):
+    class Client:
+        name = "other"
+
+        def answer(self, question: str, contexts: object) -> str:
+            return "In the morning [2]."
+
+    answer = ask(index, "water tomato compost bread", Client())
+    assert [source.rank for source in answer.sources][:2] == [1, 2]
+    assert [source.rank for source in answer.cited] == [2]
+
+
 def test_ask_does_not_call_the_client_when_nothing_is_retrieved(index: DocIndex):
     sdk = StubSDKClient(text_response("should not be used"))
     answer = ask(index, "quantum chromodynamics", AnthropicClient(client=sdk))

@@ -11,6 +11,33 @@ def test_tokenize_can_keep_stopwords():
     assert tokenize("the index", keep_stopwords=True) == ["the", "index"]
 
 
+@pytest.mark.parametrize("apostrophe", ["'", "\u2019"])
+@pytest.mark.parametrize(
+    ("contracted", "written_out"),
+    [
+        ("I've lost my password", "I have lost my password"),
+        ("We're late and they'll wait", "we are late and they will wait"),
+        ("I'd say no", "I would say no"),
+        ("The printer DOESN'T work", "The printer does not work"),
+        ("isn't won't can't couldn't ain't", "is not will not can not could not is not"),
+        ("shouldn't've I'd've", "should not have I would have"),
+    ],
+)
+def test_a_contraction_gives_the_terms_of_its_long_form(
+    contracted: str, written_out: str, apostrophe: str
+):
+    assert tokenize(contracted.replace("'", apostrophe)) == tokenize(written_out)
+
+
+def test_i_am_leaves_no_term():
+    assert tokenize("I'm lost") == tokenize("I\u2019m lost") == ["lost"]
+
+
+def test_what_looks_like_the_end_of_a_contraction_stays_a_word():
+    assert tokenize("re: invoice, VE day, 're' and ll") == ["re", "invoice", "ve", "day", "re", "ll"]
+    assert tokenize("Pat O'Reilly's won medal") == ["pat", "o", "reilli", "won", "medal"]
+
+
 def test_tokenize_splits_on_punctuation_and_underscores():
     assert tokenize("top_k=5, chunk-size") == ["top", "k", "5", "chunk", "size"]
 

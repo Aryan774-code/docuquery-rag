@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -179,6 +180,87 @@ def test_unreadable_documents_are_skipped_with_a_warning(
     assert "Indexed 1 files" in captured.out
     monkeypatch.undo()
     assert set(DocIndex.load(path).files) == {"kitchen/bread.txt"}
+
+
+def deny_listing(monkeypatch: pytest.MonkeyPatch, folder: str) -> None:
+    """Make the folder called ``folder`` one that cannot be listed."""
+    scandir = os.scandir
+
+    def deny(path="."):
+        if isinstance(path, (str, os.PathLike)) and Path(path).name == folder:
+            raise PermissionError(13, "Permission denied", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", deny)
+
+
+def test_a_folder_that_cannot_be_listed_is_treated_like_an_unreadable_file(
+    docs_dir: Path, index_path: Path, capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    deny_listing(monkeypatch, "kitchen")
+    warning = "warning: skipped kitchen: the folder cannot be listed (Permission denied)\n"
+    assert main(["status", str(docs_dir), "--index", str(index_path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == warning
+    assert "Removed (1):\n  kitchen/bread.txt" in captured.out
+    assert "That also drops 1 indexed files that could not be read" in captured.out
+
+    assert main(["index", str(docs_dir), "--index", str(index_path)]) == 3
+    captured = capsys.readouterr()
+    assert captured.err == warning
+    assert "0 added, 0 changed, 1 removed, 1 unchanged" in captured.out
+    assert set(DocIndex.load(index_path).files) == {"garden.md"}
+    # Nothing of the folder is in the index any more, so the update loses nothing.
+    assert main(["status", str(docs_dir), "--index", str(index_path)]) == 0
+    assert capsys.readouterr().err == warning
+
+
+def test_an_index_is_kept_when_the_document_folder_itself_cannot_be_listed(
+    docs_dir: Path, index_path: Path, capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    before = index_path.read_bytes()
+    deny_listing(monkeypatch, docs_dir.name)
+    assert main(["index", str(docs_dir), "--index", str(index_path)]) == 1
+    assert "skipped .: the folder cannot be listed" in capsys.readouterr().err
+    assert index_path.read_bytes() == before
+    assert main(["status", str(docs_dir), "--index", str(index_path)]) == 1
+    assert "That also drops 2 indexed files" in capsys.readouterr().out
+
+
+def test_hidden_folders_are_not_listed_at_all(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    deny_listing(monkeypatch, ".hidden")
+    assert main(["index", str(docs_dir), "--index", str(tmp_path / "index.json")]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_status_does_not_speak_of_unreadable_files_when_one_was_deleted(
+    docs_dir: Path, index_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    (docs_dir / "garden.md").unlink()
+    assert main(["status", str(docs_dir), "--index", str(index_path)]) == 1
+    assert "could not be read" not in capsys.readouterr().out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+@pytest.mark.parametrize("mode", [0o000, 0o444])  # not listed; listed but not entered
+def test_a_folder_without_permissions_is_reported(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: int
+):
+    folder = docs_dir / "kitchen"
+    folder.chmod(mode)
+    try:
+        if os.access(folder, os.X_OK):
+            pytest.skip("this user may read everything")
+        code = main(["index", str(docs_dir), "--index", str(tmp_path / "index.json")])
+    finally:
+        folder.chmod(0o755)
+    assert code == 3
+    assert "warning: skipped kitchen" in capsys.readouterr().err
 
 
 def test_nothing_is_written_when_every_document_is_unreadable(
