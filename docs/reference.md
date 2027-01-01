@@ -1,6 +1,6 @@
 # Reference
 
-Every command, option, setting and exit code of docuquery 0.6.0, followed by
+Every command, option, setting and exit code of docuquery 0.7.0, followed by
 the rules for chunks, terms and scores. The JSON output and the exit codes are
 a contract for other programs; [integration.md](integration.md) has every key. A test fails when a command line
 option exists that this page does not mention.
@@ -47,8 +47,9 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
 - A run with other `--jsonl-` fields than the index was built with chunks the
   `.jsonl` files again. The fields are remembered: an option that is not given
   keeps the value stored in the index, also with `--rebuild`.
-- A file that cannot be read, or a symbolic link that leads outside
-  `directory`, is left out with a warning. A file that is not valid UTF-8 is
+- A file that cannot be read, a folder that cannot be listed, or a symbolic link
+  that leads outside `directory`, is left out with a warning. What an existing
+  index held of it is dropped. A file that is not valid UTF-8 is
   indexed with the invalid bytes replaced, also with a warning; an HTML file is
   first tried in the character set it declares. An HTML file without visible
   text gets a warning too. When a file
@@ -58,7 +59,9 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
 ### `docuquery status [directory]`
 
 Hashes the documents again and lists the files that were changed, added or
-removed since the index was built. Writes nothing.
+removed since the index was built. Writes nothing. Files that cannot be read now,
+or are in a folder that cannot be listed, count as removed, with a warning: the
+next `index` run would drop them.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -151,7 +154,7 @@ never be retrieved; this is usually a typing mistake in the question file.
 
 | Command | 0 | 1 | 2 | 3 |
 | --- | --- | --- | --- | --- |
-| `index` | Index written. | No content found in any supported file, or the embedder failed; nothing is written and an existing index is left unchanged. | Bad option value, folder missing, `--index` refused, or the file could not be written. | Index written, but at least one file was left out (unreadable, or a link out of the folder), or a `.jsonl` line that is not a JSON object. |
+| `index` | Index written. | No content found in any supported file, or the embedder failed; nothing is written and an existing index is left unchanged. | Bad option value, folder missing, `--index` refused, or the file could not be written. | Index written, but at least one file was left out (unreadable, in a folder that cannot be listed, or a link out of the folder), or a `.jsonl` line that is not a JSON object. |
 | `status` | The index is current. | The index is out of date. | The index or the folder could not be read. | |
 | `search` | Always, also with no results. | With `--hybrid`: the embeddings server failed. | Bad option value, the index could not be read, or `--hybrid` without vectors that fit. | |
 | `ask` | An answer was printed, also "no passage matches" and a cut-off reply. | The answerer failed: no API key, SDK not installed, bad `DOCUQUERY_TIMEOUT` or `ANTHROPIC_BASE_URL`, request error, refusal, or an empty reply. With `--hybrid`: the embeddings server failed. | Bad option value, the index could not be read, or `--hybrid` without vectors that fit. | |
@@ -307,7 +310,10 @@ both forms meet, some singular endings are trimmed as well, so an index term is
 not always a word: "queries" and "query" are both stored as `queri`, "caches"
 and "cache" as `cach`, "houses" and "house" as `hous`. Seven irregular plurals
 are looked up: analyses, appendices, children, criteria, indices, matrices and
-vertices. Verb forms and other irregular plurals are not folded.
+vertices. A contraction, with a straight or a curly apostrophe, counts as its
+first word, which is a stopword in most cases: "I've" is "i", "isn't" is "is" and
+"won't" is "will". The words "re" and "ve" on their own are searched as usual.
+Verb forms and other irregular plurals are not folded.
 
 ### Scores
 
@@ -333,12 +339,12 @@ Markdown files are never returned.
 
 ### The index file
 
-One JSON file with `format_version` (4 in this version), the folder, the chunk
+One JSON file with `format_version` (5 in this version), the folder, the chunk
 settings, the time it was built, the SHA-256 of every file, the chunks and the
 BM25 postings. A file with another format version, missing fields or
 impossible values (a chunk path that leaves the folder, a negative line
-number, `k1: NaN`) is refused. The index file is the same as in 0.3.0; the
-vectors of a hybrid search are a second file with its own `vectors_format`
+number, `k1: NaN`) is refused. Version 0.7.0 raised
+the format because contractions give other terms than before; the vectors of a hybrid search are a second file with its own `vectors_format`
 (1 in this version).
 
 ## Python interface

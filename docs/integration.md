@@ -37,7 +37,7 @@ documents.
 | 0 | Success | The command did what it was asked. `search`, `ask` and `eval` also exit with 0 when nothing was found: look at `results`, `sources` or the scores. |
 | 1 | Ran, but the outcome is negative | `status`: the index is out of date (the JSON is still printed). `index`: no content was found in any supported file, or the embedder failed; nothing was written. `ask`, `search`, `eval`: the answerer or the embeddings server failed (no API key, SDK not installed, request error, refusal, empty reply). |
 | 2 | Bad usage or bad input | An unknown option or a missing argument (reported by the argument parser), an option value that cannot be used, an index, folder, question file or vectors file that is missing or cannot be read, `--hybrid` with vectors that do not fit. Nothing was written. |
-| 3 | Partial result | `index` only: the index was written, but at least one file was left out because it could not be read or is a link that leads out of the folder, or a line of a `.jsonl` file was left out because it is not a JSON object. The JSON has `"partial": true` and lists the files in `skipped`. |
+| 3 | Partial result | `index` only: the index was written, but at least one file was left out because it could not be read, is in a folder that could not be listed, or is a link that leads out of the folder, or a line of a `.jsonl` file was left out because it is not a JSON object. The JSON has `"partial": true` and lists the files in `skipped`. |
 
 Code 2 covers both a wrong command line and wrong input, because the argument
 parser uses 2 for the first and docuquery has always used 2 for the second.
@@ -85,7 +85,7 @@ $ docuquery index examples/docs --index index.json --json
 | `added`, `changed`, `removed` | lists of strings | File paths, relative to `root`, compared with the previous index. |
 | `unchanged` | integer | How many files kept their stored chunks. |
 | `undecodable` | list of strings | Files that are not valid UTF-8, nor, for an HTML file, in the character set it declares; they were indexed with the invalid bytes replaced. |
-| `skipped` | list of objects | Files that were left out, each with `file` and `reason`. A `.jsonl` file with lines that are not JSON objects is listed too; its other lines are indexed. |
+| `skipped` | list of objects | Files that were left out, each with `file` and `reason`. A folder that could not be listed is named once, in place of its files. A `.jsonl` file with lines that are not JSON objects is listed too; its other lines are indexed. |
 | `partial` | boolean | True when `skipped` is not empty. The exit code is then 3. |
 | `notes` | list of objects | Files that were read but have content without text to index, each with `file` and `note`: a `.jsonl` file with records that have no text in the chosen fields, or an HTML file without visible text. Listed on every run, also when the file is unchanged. Not an error: `partial` and the exit code do not depend on it. New in 0.6.0. |
 | `vectors` | object or null | Null unless `--embedder` was given. Otherwise `path` (the vectors file), `embedder` (its name), `dimension` (the vector length), `embedded` (chunks sent to the embedder in this run) and `reused` (chunks whose stored vector was kept). |
@@ -116,7 +116,7 @@ $ docuquery status --index index.json --json
 | `stale` | boolean | True when any file was changed, added or removed. The exit code is then 1. |
 | `changed`, `added`, `removed` | lists of strings | File paths relative to `root`. |
 | `unchanged` | integer | How many files are the same. |
-| `skipped` | list of objects | Files that could not be compared, each with `file` and `reason`. |
+| `skipped` | list of objects | Files that could not be compared, and folders that could not be listed, each with `file` and `reason`. Their files in the index are in `removed`. |
 
 ### `docuquery search <query> --json`
 
@@ -220,7 +220,7 @@ $ docuquery ask "Where are the logs stored?" --index index.json --top-k 1 --json
 | `usage` | object or null | `input_tokens` and `output_tokens` as reported by the Messages API; null for the extractive answerer and when nothing was retrieved. |
 | `mode` | string | `bm25` or `hybrid`. |
 | `sources` | list of passages | Every passage that was retrieved and given to the answerer, as in `search`. |
-| `cited` | list of passages | The members of `sources` whose number the answer cites in square brackets, such as `[1]` or `[1, 3]`, best first. The extractive answerer cites every sentence it quotes. With `--llm anthropic` this is read from the model's text, so it is as reliable as the model's habit of citing. |
+| `cited` | list of passages | The members of `sources` whose number the answer cites in square brackets, such as `[1]` or `[1, 3]`, best first. The extractive answerer cites every sentence it quotes and names the passages itself, so a `[2]` inside a quoted sentence does not count. With `--llm anthropic` this is read from the model's text, so it is as reliable as the model's habit of citing. |
 
 ### `docuquery eval <questions> --json`
 
