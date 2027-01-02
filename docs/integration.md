@@ -370,8 +370,11 @@ print(found["results"][0]["citation"], reply["answer"])
 ```
 
 - `index_documents(directory, index_path, *, chunk_size=None, overlap=None,
-  rebuild=False, embedder=None)`. Without `chunk_size` and `overlap`, the values of
+  rebuild=False, embedder=None, force=False)`. Without `chunk_size` and `overlap`, the values of
   the existing index are kept; a new index gets 120 and 30.
+  As with the command, a file at `index_path` that is not an index is only replaced
+  with `force=True`, and a document inside `directory` never is; otherwise it raises
+  `ValueError`.
 - `search_documents(index_path, query, *, top_k=4, sources=(), min_score=None,
   embedder=None, weight=0.5, min_similarity=None)`
 - `answer_question(index_path, question, *, client=None, top_k=4, sources=(),

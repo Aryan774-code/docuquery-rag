@@ -307,6 +307,29 @@ def test_the_python_entry_points_return_what_the_commands_print(
     assert not (tmp_path / "other.json").exists()
 
 
+def test_index_documents_replaces_only_an_index(docs_dir: Path, tmp_path: Path):
+    """It replaced any file, also a document, where the command refuses."""
+    document = next(docs_dir.rglob("*.md"))
+    other = tmp_path / "package.json"
+    other.write_text('{"name": "my-package"}', encoding="utf-8")
+    new = docs_dir / "new.txt"
+    before = document.read_bytes()
+
+    for options in ({}, {"rebuild": True}):
+        with pytest.raises(ValueError, match="is a document path inside"):
+            index_documents(docs_dir, document, **options)
+        with pytest.raises(ValueError, match="not a docuquery index; .* pass force=True"):
+            index_documents(docs_dir, other, **options)
+    for path in (document, new):
+        with pytest.raises(ValueError, match="is a document path inside"):
+            index_documents(docs_dir, path, force=True)
+    assert document.read_bytes() == before and not new.exists()
+    assert other.read_text(encoding="utf-8") == '{"name": "my-package"}'
+
+    assert index_documents(docs_dir, other, force=True)["added"]
+    assert index_documents(docs_dir, other)["reused"] is True
+
+
 # --- stdout carries only JSON -------------------------------------------------
 
 

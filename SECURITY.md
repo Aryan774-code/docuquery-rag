@@ -26,7 +26,8 @@ server you name, or runs a local model.
   contain `..` is refused.
 - **Overwriting your files.** `index` will not replace a file that is not a
   docuquery index unless you pass `--force`, and will not write the index over
-  a document inside the indexed folder.
+  a document inside the indexed folder. The Python function `index_documents()`
+  keeps to the same rules; its option is `force=True`.
 - **Terminal escape sequences.** Control characters in documents, file names
   and queries are printed as visible escapes in text output, so a document
   cannot recolour the terminal, move the cursor or set the window title.

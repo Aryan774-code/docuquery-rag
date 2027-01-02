@@ -43,6 +43,7 @@ from docuquery.index import (
     IndexStatus,
     IndexUpdate,
     RetrievedChunk,
+    check_index_target,
     choose_chunk_settings,
     choose_jsonl_fields,
     stored_chunk_settings,
@@ -197,6 +198,7 @@ def index_documents(
     embedder: Embedder | None = None,
     jsonl_text_fields: Sequence[str] | None = None,
     jsonl_title_field: str | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Index ``directory`` into ``index_path`` and return what ``index --json`` prints.
 
@@ -211,16 +213,20 @@ def index_documents(
 
     An existing index at ``index_path`` is updated unless ``rebuild`` is true.
     With ``embedder``, vectors for a hybrid search are written beside the index.
+    Any other file there is only replaced if ``force`` is true, and a document
+    inside ``directory`` never is.
 
     Raises:
         NotADirectoryError: if ``directory`` is not a folder.
-        ValueError: if the chunk settings are invalid or no content was found
+        ValueError: if the chunk settings are invalid, ``index_path`` is a document
+            or another file that is not an index, or no content was found
             (nothing is written then).
         EmbeddingError: if the embedder fails (the index is not written either).
     """
     root, target = Path(directory), Path(index_path)
     if not root.is_dir():
         raise NotADirectoryError(f"not a directory: {root.as_posix()}")
+    check_index_target(target, root, force=force, python=True)
     choose_jsonl_fields(None, jsonl_text_fields, jsonl_title_field)  # are they usable?
     previous: DocIndex | None = None
     old_vectors: VectorStore | None = None
