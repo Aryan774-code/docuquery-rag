@@ -17,6 +17,8 @@ from docuquery.chunking import Chunk, chunk_text
 from docuquery.cli import escape_control
 from docuquery.evaluate import EvalFormatError, load_cases
 from docuquery.index import DocIndex, IndexFormatError, build_index, update_index
+from docuquery.llm import ExtractiveClient
+from docuquery.qa import ask
 from docuquery.text import _fence_states, split_sentences, stem, tokenize
 
 # --- terms ------------------------------------------------------------------------
@@ -296,6 +298,33 @@ def test_a_damaged_index_is_refused_with_the_documented_error(data: st.DataObjec
     # Whatever is accepted can be searched and written back without an error.
     for hit in index.search("one two three code title x y", top_k=10):
         assert math.isfinite(hit.score) and hit.score >= 0
+    json.dumps(index.to_dict())
+
+
+_TABLES_AND_LISTS = {
+    "a.md": "| One | Two |\n|---|---|\n| three | x |\n| title | y |\n\n1. One two\n2. three code\n",
+    "b.html": "<table><tr><th>One<th>Two</tr><tr><td>three<td>x</tr><tr><td>title<td>y</tr></table>",
+}
+_CONTEXT = ("item_lines", "table_columns", "table_cell", "html_rows")
+
+
+@given(st.data())
+def test_damaged_context_of_a_chunk_is_refused_or_can_be_answered_from(data: st.DataObject):
+    with tempfile.TemporaryDirectory() as folder:
+        _write(Path(folder), _TABLES_AND_LISTS)
+        damaged = json.loads(json.dumps(build_index(Path(folder), 6, 1).to_dict()))
+    chunk = data.draw(st.sampled_from(damaged["chunks"]))
+    name = data.draw(st.sampled_from(_CONTEXT))
+    *parents, last = (name, *data.draw(st.sampled_from(_paths(chunk[name]))))
+    target = chunk
+    for key in parents:
+        target = target[key]
+    target[last] = data.draw(st.one_of(json_values, st.integers(-1, 4)))
+    try:
+        index = DocIndex.from_dict(damaged)
+    except IndexFormatError:
+        return
+    assert ask(index, "one two three code title x y", ExtractiveClient()).text
     json.dumps(index.to_dict())
 
 

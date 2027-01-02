@@ -1,6 +1,6 @@
 # Reference
 
-Every command, option, setting and exit code of docuquery 0.9.2, followed by
+Every command, option, setting and exit code of docuquery 0.10.0, followed by
 the rules for chunks, terms and scores. The JSON output and the exit codes are
 a contract for other programs; [integration.md](integration.md) has every key. A test fails when a command line
 option exists that this page does not mention.
@@ -347,7 +347,8 @@ uses, so "Dr. Smith" and "e.g." do not end one. Each sentence is scored by the
 share of distinct question terms it contains, plus a small bonus for coming
 from a higher-ranked chunk. The best three are returned verbatim, each tagged
 with the number of its source. Headings (in every format that has them; a `.txt`
-file has none), sentences shorter than four words,
+file has none), sentences shorter than four words (but a shorter table row is, if one of
+its cells has a word of the question),
 sentences that are themselves questions (also in bold, in quotes or as a link), and
 lines of code or front matter in
 Markdown files are never returned. If nothing else matches, the answer is "No
@@ -359,12 +360,15 @@ What counts as one sentence besides prose:
   a list, as in Markdown. In "the flood of" and "1987. It was" on the next line, 1987 is
   a year and no place to end a chunk. The number of an item is not quoted, unless
   it has four digits or more, as in "1998. The hall opens." A line that starts with `- ` is always an item, also if the dash was a pause.
-- **A row of a table.** It is quoted whole, on one line. If the header of a Markdown table
-  is in the same chunk, each cell gets the name of its column, which is the one change to
-  the words of a document: `Plan: Plus tier | Storage: 50 GB`. Names count for the match,
+- **A row of a table.** It is quoted whole, on one line. Each cell gets the name of its
+  column, which is the one change to the words of a document:
+  `Plan: Plus tier | Storage: 50 GB`. This is also so if the header of the table is in an
+  earlier chunk. Names count for the match,
   but not for a row if another row of the table matches the same words and more in its cells.
-  The header is not returned. In HTML a row is quoted without names and pipes, and a term
-  of a `<dl>` together with its description. Simple tables of reStructuredText (columns
+  The header is not returned. In HTML the names come from the last row above that has only
+  `<th>` cells. A row is quoted as it is written, without names and pipes, if there is no
+  such row, if it has another number of cells, or if a `colspan` or `rowspan` leaves open
+  whose name is whose. A term of a `<dl>` is quoted together with its description. Simple tables of reStructuredText (columns
   under `=====`) are read as prose.
 - **Lines of a block quote** belong together until an empty line, with or without `>`,
   also when a chunk begins in the middle of one of them.
@@ -373,15 +377,17 @@ What counts as one sentence besides prose:
 
 ### The index file
 
-One JSON file with `format_version` (7 in this version), the folder, the chunk
+One JSON file with `format_version` (8 in this version), the folder, the chunk
 settings, the time it was built, the SHA-256 of every file, the chunks and the
 BM25 postings. A file with another format version, missing fields or
 impossible values (a chunk path that leaves the folder, a negative line
-number, `k1: NaN`) is refused. Version 0.9.0 raised
-the format because code blocks in lists and numbers at the start of a line are read
-differently, which gives other chunks than before. Since version 0.9.1 each chunk also
-stores how many `>` of a block quote stand before its first word (`quote_depth`). An index
-without that can be used; the next `index` run reads the files with a `>` again. The vectors of a hybrid search are a second file with its own `vectors_format`
+number, `k1: NaN`) is refused. Each chunk also stores what its text does not show, for
+the extractive answerer: how many `>` of a block quote stand before its first word
+(`quote_depth`), the names of the columns of a table that began before it
+(`table_columns`, and `table_cell` if it begins inside a row), the lines that begin a
+numbered list item (`item_lines`) and the rows of HTML tables (`html_rows`). Version
+0.10.0 raised the format for the last four. The texts of the chunks did not change, so
+vectors are reused. The vectors of a hybrid search are a second file with its own `vectors_format`
 (1 in this version).
 
 ## Python interface

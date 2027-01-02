@@ -109,7 +109,7 @@ class ExtractiveClient:
     a row unless another one matches the same terms and more in its cells, so that
     one good row does not bring the rest of its table along.
     Sentences with no overlap are never returned, and neither are headings, very
-    short fragments, sentences that are themselves questions, or lines of fenced
+    short fragments (but a short row of a table that matches in its cells is), sentences that are themselves questions, or lines of fenced
     code in Markdown sources.
 
     After each call :attr:`last_cited` holds the ranks of the chunks that were
@@ -148,9 +148,19 @@ class ExtractiveClient:
                 code_lines=context.chunk.code_lines,
                 heading_lines=headings,
                 quote_depth=context.chunk.quote_depth,
+                item_lines=context.chunk.item_lines,
+                table_columns=context.chunk.table_columns,
+                table_cell=context.chunk.table_cell,
+                html_rows=context.chunk.html_rows,
             )
             for position, sentence in enumerate(sentences):
-                if len(sentence.split()) < self.min_words or _is_question(sentence):
+                if _is_question(sentence):
+                    continue
+                if len(sentence.split()) < self.min_words and not (
+                    isinstance(sentence, TableRow)
+                    and sentence.filled > 1
+                    and query_terms.intersection(tokenize(sentence.cells))
+                ):
                     continue
                 key = sentence.lower()
                 if key in seen:
