@@ -27,6 +27,10 @@ _HEADING_LINE_RE = re.compile(r"^ {0,3}#{1,6}[ \t].*$")
 _RULE_LINE_RE = re.compile(r"^ {0,3}(?:=+|-{2,}|\*{3,}|_{3,})[ \t]*$")
 _LEADING_MARKUP_RE = re.compile(r"^\s*(?:>\s*|(?:[-*+]|#{1,6}|\d+[.)])(?:\s+|$))+")
 _WHITESPACE_RE = re.compile(r"\s+")
+# Invisible characters inside a word: the soft hyphen, the word joiner and the
+# zero-width no-break space. Not the zero-width space, which separates words in
+# Thai and Khmer, nor the joiners, which change a word in Persian and Hindi.
+_INSIDE_WORDS = dict.fromkeys((0x00AD, 0x2060, 0xFEFF))
 
 STOPWORDS: frozenset[str] = frozenset(
     """
@@ -118,11 +122,14 @@ def tokenize(text: str, *, keep_stopwords: bool = False) -> list[str]:
 
     Words are runs of Unicode letters and digits, with any combining marks.
     Composed and decomposed forms of a letter give the same term, and so do
-    spellings that differ only in case ("STRASSE" and "straße"). A contraction
+    spellings that differ only in case ("STRASSE" and "straße") or in an
+    invisible character that does not end a word, such as a soft hyphen. A contraction
     counts as its first word: "I've" gives "i" and "doesn't" gives "does".
     Stopwords are dropped unless ``keep_stopwords`` is true.
     """
     tokens: list[str] = []
+    if not text.isascii():
+        text = text.translate(_INSIDE_WORDS)
     folded = unicodedata.normalize("NFC", text.casefold())
     for raw in _find_words(_expand_contractions(folded)):
         if not keep_stopwords and raw in STOPWORDS:
@@ -157,6 +164,7 @@ def split_sentences(
     *,
     code_fences: bool = True,
     code_lines: Iterable[tuple[int, int]] | None = None,
+    heading_lines: Iterable[tuple[int, int]] = (),
 ) -> list[str]:
     """Split ``text`` into cleaned sentences.
 
@@ -174,17 +182,22 @@ def split_sentences(
     ``code_lines``: the ``(first, last)`` ranges of its lines, counted from 0,
     that are code (:attr:`docuquery.chunking.Chunk.code_lines` holds them for a
     chunk). The fences in the text are then not looked at.
+
+    The lines in ``heading_lines``, given in the same way, are left out as well.
     """
     lines = text.split("\n")
     if code_lines is not None and code_fences:
-        in_code = [False] * len(lines)
+        left_out = [False] * len(lines)
         for first, last in code_lines:
             for number in range(max(first, 0), min(last, len(lines) - 1) + 1):
-                in_code[number] = True
+                left_out[number] = True
     elif code_fences:
-        in_code = _fence_states(lines)
+        left_out = _fence_states(lines)
     else:
-        in_code = [False] * len(lines)
+        left_out = [False] * len(lines)
+    for first, last in heading_lines:
+        for number in range(max(first, 0), min(last, len(lines) - 1) + 1):
+            left_out[number] = True
     sentences: list[str] = []
     current: list[str] = []
 
@@ -195,8 +208,8 @@ def split_sentences(
             sentences.append(cleaned)
         current.clear()
 
-    for line, code in zip(lines, in_code):
-        if code or not line.strip() or _RULE_LINE_RE.match(line):
+    for line, skipped in zip(lines, left_out):
+        if skipped or not line.strip() or _RULE_LINE_RE.match(line):
             flush()
             continue
         if _HEADING_LINE_RE.match(line):

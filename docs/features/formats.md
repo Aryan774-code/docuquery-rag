@@ -46,7 +46,7 @@ Query: family ticket
   with the chunk (a chunk is found by the words of its headings) and shown in
   the results. A chunk never crosses a heading. A heading with nothing below
   it, and no deeper heading after it, becomes a one-line chunk of its own so
-  that its words are not lost.
+  that its words are not lost. The offline answerer does not quote it.
 - **The `<title>`** is the heading of the text that stands above the first
   heading, and only of that text. A second `<title>` is ignored.
 - **Lines.** A citation such as `visit.html:24-26` names lines of the HTML
@@ -276,7 +276,7 @@ returns the chunks `index` stores.
 - Files ending in `.html`, `.htm`, `.rst` or `.jsonl` used to be passed over.
   They are now indexed, and `status` counts them. The first `index` run after
   an upgrade lists them as added; chunks of `.txt` and `.md` files are reused
-  as before if the index was written by version 0.7.0 or later. An older index is
+  as before if the index was written by version 0.8.0 or later. An older index is
   built again as a whole.
 - HTML files indexed by version 0.5.1 or older are read again by the first
   `index` run after an upgrade, although they did not change, so hidden text

@@ -136,6 +136,25 @@ def test_code_lines_survive_the_index_file_and_bad_values_are_rejected(tmp_path:
     for bad in ("0-4", [[0]], [[0, "4"]], [[True, 1]], [[3, 2]], [[0, 99]], [[2, 3], [1, 4]], [[-1, 0]]):
         with pytest.raises(ValueError, match="code_lines"):
             Chunk.from_dict({**data, "code_lines": bad})
+        with pytest.raises(ValueError, match="heading_lines"):
+            Chunk.from_dict({**data, "heading_lines": bad})
+
+
+def test_every_chunk_says_which_of_its_lines_are_headings(tmp_path: Path):
+    (tmp_path / "docs").mkdir()
+    text = "# One\n\nTwo words\n=========\n\nText here.\n\n```\n# code\n```\n\n## a b c d e f\n\nEnd.\n"
+    (tmp_path / "docs" / "a.md").write_text(text, encoding="utf-8")
+    index = build_index(tmp_path / "docs", chunk_size=4, overlap=0)
+    index.save(tmp_path / "index.json")
+    assert DocIndex.load(tmp_path / "index.json").chunks == index.chunks
+    found = {
+        chunk.start_line + number
+        for chunk in index.chunks
+        for first, last in chunk.heading_lines or ()
+        for number in range(first, last + 1)
+    }
+    assert found == {1, 3, 4, 12}
+    assert all(chunk.heading_lines == () for chunk in chunk_text(text, "a.txt", 4, 0))
 
 
 # --- eval -------------------------------------------------------------------------

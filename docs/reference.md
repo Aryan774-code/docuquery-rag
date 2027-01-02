@@ -1,6 +1,6 @@
 # Reference
 
-Every command, option, setting and exit code of docuquery 0.7.0, followed by
+Every command, option, setting and exit code of docuquery 0.8.0, followed by
 the rules for chunks, terms and scores. The JSON output and the exit codes are
 a contract for other programs; [integration.md](integration.md) has every key. A test fails when a command line
 option exists that this page does not mention.
@@ -27,8 +27,8 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
 | --- | --- | --- |
 | `directory` | required | Folder containing the documents. |
 | `--index PATH` | `.docuquery/index.json` | Where to write the index. |
-| `--chunk-size N` | `120` | Maximum words per chunk. |
-| `--overlap N` | `30` | Maximum words shared by neighbouring chunks. Must be less than `--chunk-size`. |
+| `--chunk-size N` | as in the existing index, else `120` | Maximum words per chunk. |
+| `--overlap N` | as in the existing index, else `30` | Maximum words shared by neighbouring chunks. Must be less than `--chunk-size`. |
 | `--rebuild` | off | Chunk every file again instead of reusing unchanged ones. |
 | `--force` | off | Replace the file at `--index` even if it is not a docuquery index. |
 | `--jsonl-text-field FIELD` | as in the existing index, else `text` | Field of a `.jsonl` record to index as its text, as a key or a dotted path. Can be given more than once. |
@@ -40,6 +40,10 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
 - Stored chunks are reused only if the existing index has the same
   `--chunk-size` and `--overlap` and the same index format. Otherwise all files
   are chunked again and the reason is printed.
+- With neither `--chunk-size` nor `--overlap`, both values of the existing index
+  are kept, also with `--rebuild` and when the index is from another version. A
+  line of the output names them if they are not 120 and 30. If only one of the two
+  is given, the other one is 120 or 30, not the stored value.
 - The index is written to a temporary file and moved into place, so an
   interrupted run leaves the old index intact.
 - `--index` may not be a path inside `directory` that ends like a document
@@ -47,7 +51,11 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
 - A run with other `--jsonl-` fields than the index was built with chunks the
   `.jsonl` files again. The fields are remembered: an option that is not given
   keeps the value stored in the index, also with `--rebuild`.
-- A file that cannot be read, a folder that cannot be listed, or a symbolic link
+- Symbolic links to folders are not followed. A Windows junction to a folder that
+  is indexed anyway, or that contains it, is passed over, so no file is indexed
+  twice and there is no loop. A junction is followed if nothing else leads to its
+  target, for example a hidden folder in `directory`.
+- A file that cannot be read, a folder that cannot be listed, or a link or junction
   that leads outside `directory`, is left out with a warning. What an existing
   index held of it is dropped. A file that is not valid UTF-8 is
   indexed with the invalid bytes replaced, also with a warning; an HTML file is
@@ -303,7 +311,9 @@ endings are treated as `\n`, so line numbers are the same on every platform.
 
 ### Terms
 
-Words are runs of letters and digits. They are case-folded (so "STRASSE" and
+Words are runs of letters and digits. A soft hyphen, a word joiner or a zero-width
+no-break space inside a word is ignored, so "co&shy;operate" in a page is found as
+"cooperate". A zero-width space ends a word, as it does in Thai and Khmer. Words are case-folded (so "STRASSE" and
 "straße" match), stopwords are dropped, and plural endings are folded: `-s`,
 `-es` after `ch`, `sh`, `ss`, `x` and `us` ("statuses"), and `-ies`. To make
 both forms meet, some singular endings are trimmed as well, so an index term is
@@ -333,18 +343,21 @@ It splits the retrieved chunks into sentences with the same rules the chunker
 uses, so "Dr. Smith" and "e.g." do not end one. Each sentence is scored by the
 share of distinct question terms it contains, plus a small bonus for coming
 from a higher-ranked chunk. The best three are returned verbatim, each tagged
-with the number of its source. Headings, sentences shorter than four words,
+with the number of its source. Headings (in every format that has them; a `.txt`
+file has none), sentences shorter than four words,
 sentences that are themselves questions, and lines of code or front matter in
-Markdown files are never returned.
+Markdown files are never returned. If nothing else matches, the answer is "No
+sentence in the retrieved passages matches the question."
 
 ### The index file
 
-One JSON file with `format_version` (5 in this version), the folder, the chunk
+One JSON file with `format_version` (6 in this version), the folder, the chunk
 settings, the time it was built, the SHA-256 of every file, the chunks and the
 BM25 postings. A file with another format version, missing fields or
 impossible values (a chunk path that leaves the folder, a negative line
-number, `k1: NaN`) is refused. Version 0.7.0 raised
-the format because contractions give other terms than before; the vectors of a hybrid search are a second file with its own `vectors_format`
+number, `k1: NaN`) is refused. Version 0.8.0 raised
+the format because words with a soft hyphen give other terms than before, and
+because each chunk now stores which of its lines are headings. The vectors of a hybrid search are a second file with its own `vectors_format`
 (1 in this version).
 
 ## Python interface

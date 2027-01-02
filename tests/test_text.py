@@ -38,6 +38,27 @@ def test_what_looks_like_the_end_of_a_contraction_stays_a_word():
     assert tokenize("Pat O'Reilly's won medal") == ["pat", "o", "reilli", "won", "medal"]
 
 
+@pytest.mark.parametrize("char", ["\u00ad", "\u2060", "\ufeff"])
+def test_an_invisible_character_inside_a_word_does_not_split_it(char: str):
+    assert tokenize(f"Zusammen{char}arbeit") == tokenize("Zusammenarbeit")
+    assert tokenize(f"do{char}n't re{char}ports") == tokenize("don't reports")
+    assert tokenize(f"cafe{char}\u0301") == tokenize("caf\u00e9")
+    assert tokenize(f"{char}report {char} one{char}") == ["report", "one"]
+
+
+@pytest.mark.parametrize(
+    ("text", "terms"),
+    [
+        ("\u0e44\u0e17\u0e22\u200b\u0e20\u0e32\u0e29\u0e32", 2),  # Thai: the space between words
+        ("one\u200btwo", 2),
+        ("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", 2),  # Persian: the non-joiner
+        ("one-two", 2), ("one two", 2), ("one_two", 2),
+    ],
+)
+def test_characters_that_separate_words_still_do(text: str, terms: int):
+    assert len(tokenize(text)) == terms
+
+
 def test_tokenize_splits_on_punctuation_and_underscores():
     assert tokenize("top_k=5, chunk-size") == ["top", "k", "5", "chunk", "size"]
 

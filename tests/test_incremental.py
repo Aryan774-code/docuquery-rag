@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from docuquery import index as index_module
+from docuquery import index_documents
 from docuquery.cli import main
 from docuquery.index import DocIndex, build_index, update_index
 
@@ -120,9 +121,110 @@ def test_cli_rebuilds_when_chunk_settings_change(
     path = tmp_path / "index.json"
     run_index(docs_dir, path, "--chunk-size", "20", "--overlap", "5")
     capsys.readouterr()
-    assert run_index(docs_dir, path) == 0
+    assert run_index(docs_dir, path, "--chunk-size", "120", "--overlap", "30") == 0
     assert "built with --chunk-size 20 --overlap 5. Rebuilding it." in capsys.readouterr().out
     assert comparable(DocIndex.load(path)) == comparable(build_index(docs_dir))
+
+
+def settings_of(path: Path) -> tuple[int, int]:
+    index = DocIndex.load(path)
+    return index.chunk_size, index.overlap
+
+
+def as_format(path: Path, version: int, **changes: Any) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**data, "format_version": version, **changes}), encoding="utf-8")
+
+
+KEPT = "Chunk settings, as in the existing index: --chunk-size 20 --overlap 5."
+
+
+@pytest.mark.parametrize("old_format", [None, 3, 5])
+@pytest.mark.parametrize("rebuild", [False, True])
+def test_an_update_keeps_the_chunk_settings_of_the_index(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    old_format: int | None, rebuild: bool,
+):
+    """`docuquery index docs`, as `status` advises, went back to 120 and 30 without a word."""
+    path = tmp_path / "index.json"
+    run_index(docs_dir, path, "--chunk-size", "20", "--overlap", "5")
+    if old_format is not None:
+        as_format(path, old_format)
+    before = path.read_bytes()
+    capsys.readouterr()
+    assert run_index(docs_dir, path, *(["--rebuild"] if rebuild else [])) == 0
+    out = capsys.readouterr().out
+    assert KEPT in out
+    assert ("cannot be reused" in out) == (old_format is not None and not rebuild)
+    assert comparable(DocIndex.load(path)) == comparable(
+        build_index(docs_dir, chunk_size=20, overlap=5)
+    )
+    path.write_bytes(before)
+    index_documents(docs_dir, path, rebuild=rebuild)
+    assert settings_of(path) == (20, 5)
+
+
+def test_an_update_with_kept_settings_reuses_the_chunks(
+    docs_dir: Path, tmp_path: Path, chunked: list[str]
+):
+    path = tmp_path / "index.json"
+    run_index(docs_dir, path, "--chunk-size", "20", "--overlap", "5")
+    chunked.clear()
+    assert run_index(docs_dir, path) == 0
+    index_documents(docs_dir, path)
+    assert chunked == []
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        (["--chunk-size", "50"], (50, 30)),  # the other one is the default, as before
+        (["--overlap", "10"], (120, 10)),
+        (["--chunk-size", "60", "--overlap", "7"], (60, 7)),
+        (["--chunk-size", "120", "--overlap", "30"], (120, 30)),
+    ],
+)
+def test_chunk_settings_that_are_given_win(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    given: list[str], expected: tuple[int, int],
+):
+    path = tmp_path / "index.json"
+    run_index(docs_dir, path, "--chunk-size", "20", "--overlap", "5")
+    capsys.readouterr()
+    assert run_index(docs_dir, path, *given) == 0
+    out = capsys.readouterr().out
+    assert "built with --chunk-size 20 --overlap 5. Rebuilding it." in out
+    assert "as in the existing index" not in out
+    assert settings_of(path) == expected
+
+
+def test_an_index_with_the_default_settings_is_updated_without_a_note(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    path = tmp_path / "index.json"
+    for _ in range(2):
+        assert run_index(docs_dir, path) == 0
+        assert "settings" not in capsys.readouterr().out
+        assert settings_of(path) == (120, 30)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"chunk_size": "x"}, {"overlap": None}, {"chunk_size": 5, "overlap": 9}, {"chunk_size": True}],
+)
+def test_old_chunk_settings_that_cannot_be_read_are_named(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], changes: dict[str, Any]
+):
+    path = tmp_path / "index.json"
+    run_index(docs_dir, path)
+    as_format(path, 4, **changes)
+    capsys.readouterr()
+    assert run_index(docs_dir, path) == 0
+    assert (
+        "Its chunk settings cannot be read either; using the defaults, "
+        "--chunk-size 120 --overlap 30." in capsys.readouterr().out
+    )
+    assert settings_of(path) == (120, 30)
 
 
 def as_format_1(path: Path) -> None:

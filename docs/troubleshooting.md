@@ -56,9 +56,9 @@ mistyped `--index`. If the file really is an old index that got damaged
 
 The index was written by another version of docuquery. Stored chunks are only
 valid for the version that made them, so build the index again:
-`docuquery index <dir>`. Version 0.7.0 uses format 5 and versions 0.3.0 to 0.6.0
-use format 4; an older index is rebuilt automatically the first time you run
-`index`, with the JSON Lines fields it had. If you use `--hybrid`, give `--embedder`
+`docuquery index <dir>`. Version 0.8.0 uses format 6, version 0.7.0 format 5 and
+versions 0.3.0 to 0.6.0 format 4; an older index is rebuilt automatically the first
+time you run `index`, with the chunk settings and the JSON Lines fields it had. If you use `--hybrid`, give `--embedder`
 in that run as well. Vectors of text that did not change are reused.
 
 ## "No indexed passage matches the question."
@@ -138,8 +138,8 @@ export it as text.
 
 ## "warning: skipped ...: it resolves to a file outside the document folder"
 
-A symbolic link in the folder points outside it. Such links are never
-followed. Copy the file into the folder if you want it indexed.
+A symbolic link or a Windows junction in the folder points outside it. What it
+leads to is never read. Copy the file into the folder if you want it indexed.
 
 ## "warning: skipped ...: it cannot be read" or "the folder cannot be listed"
 

@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.8.0 - 2027-01-02
+
+**The index has to be rebuilt.** Run `docuquery index <dir>` once after the
+upgrade, with `--embedder` if you use `--hybrid`. Until then `ask`, `search`,
+`status` and `eval` stop with exit code 2 and say so. The chunk settings and the
+JSON Lines fields are kept, and vectors of text that did not change are reused.
+
+### Changes you may notice
+
+- **The offline answerer no longer quotes headings.** "How do I cancel an order
+  within a day?" was answered with the heading "How to cancel an order within a
+  day". Headings of four words or more came back, although the documentation said
+  they never do. An answer can now be shorter, and if only a heading matched it is
+  "No sentence in the retrieved passages matches the question." In Markdown, a line
+  directly above a line of `---` is a heading too. Nothing changes for
+  `--llm anthropic`.
+- **`index` keeps the chunk settings of the existing index.** After
+  `index docs --chunk-size 40 --overlap 10`, the update that `status` advises went
+  back to 120 and 30. Now both values are kept unless one of them is given, also
+  with `--rebuild` and after an upgrade, and the run says so. The same goes for
+  `index_documents()`, whose `chunk_size` and `overlap` now default to `None`. To go
+  back to the defaults, give `--chunk-size 120 --overlap 30`.
+- **A word with a soft hyphen in it is one word.** "co-operate" with an invisible
+  hyphen, common in web pages, was indexed as "co" and "operate" and not found as
+  "cooperate". The word joiner and the zero-width no-break space are ignored as well.
+  The index file format is now version 6.
+
+### Fixed
+
+- **A Windows junction no longer makes `index` read a folder again and again.** With
+  a junction to a folder above it, two documents became 37 and the run ended with
+  exit code 3. A folder that is reachable in two ways is now indexed once, under its
+  own path. A junction that is the only way to a folder inside the document folder is
+  still followed, and one that leads outside still gives a warning and exit code 3.
+
 ## 0.7.0 - 2027-01-01
 
 **The index has to be rebuilt.** Run `docuquery index <dir>` once after the

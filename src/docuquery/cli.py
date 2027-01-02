@@ -52,9 +52,11 @@ from docuquery.index import (
     IndexStatus,
     IndexUpdate,
     RetrievedChunk,
+    choose_chunk_settings,
     choose_jsonl_fields,
     index_status,
     is_index_file,
+    stored_chunk_settings,
     stored_jsonl_fields,
     update_index,
 )
@@ -200,14 +202,16 @@ def build_parser() -> argparse.ArgumentParser:
     index_cmd.add_argument(
         "--chunk-size",
         type=int,
-        default=DEFAULT_CHUNK_SIZE,
-        help=f"maximum words per chunk (default: {DEFAULT_CHUNK_SIZE})",
+        default=None,
+        help="maximum words per chunk (default: as in the existing index, "
+        f"else {DEFAULT_CHUNK_SIZE})",
     )
     index_cmd.add_argument(
         "--overlap",
         type=int,
-        default=DEFAULT_OVERLAP,
-        help=f"maximum words shared by neighbouring chunks (default: {DEFAULT_OVERLAP})",
+        default=None,
+        help="maximum words shared by neighbouring chunks (default: as in the existing "
+        f"index, else {DEFAULT_OVERLAP})",
     )
     index_cmd.add_argument(
         "--rebuild",
@@ -489,30 +493,51 @@ def _note(args: argparse.Namespace, message: str) -> None:
     print(message, file=sys.stderr if args.json else sys.stdout)
 
 
-def _load_previous(args: argparse.Namespace) -> tuple[DocIndex | None, JsonlFields | None]:
+def _load_previous(
+    args: argparse.Namespace,
+) -> tuple[DocIndex | None, JsonlFields | None, tuple[int, int]]:
     """Load the index to update, or explain why all files are chunked again.
 
     Also returns the JSON Lines fields of the existing index, which are kept
-    even when nothing else of it can be reused.
+    even when nothing else of it can be reused, and the chunk size and overlap
+    for this run: the given ones, else those of the existing index.
     """
+    given = (args.chunk_size, args.overlap)
+    path: Path = args.index_path
+    previous = fields = stored = None
     if args.rebuild:
-        return None, stored_jsonl_fields(args.index_path)
-    try:
-        previous = DocIndex.load(args.index_path)
-    except FileNotFoundError:
-        return None, None
-    except IndexFormatError as exc:
-        _note(args, f"Existing index cannot be reused: {exc}. Rebuilding it.")
-        return None, stored_jsonl_fields(args.index_path)
-    old, new = (previous.chunk_size, previous.overlap), (args.chunk_size, args.overlap)
-    if old != new:
+        fields, stored = stored_jsonl_fields(path), stored_chunk_settings(path)
+    else:
+        try:
+            previous = DocIndex.load(path)
+        except FileNotFoundError:
+            pass
+        except IndexFormatError as exc:
+            _note(args, f"Existing index cannot be reused: {exc}. Rebuilding it.")
+            fields, stored = stored_jsonl_fields(path), stored_chunk_settings(path)
+            if stored is None and given == (None, None):
+                _note(
+                    args,
+                    "Its chunk settings cannot be read either; using the defaults, "
+                    f"--chunk-size {DEFAULT_CHUNK_SIZE} --overlap {DEFAULT_OVERLAP}.",
+                )
+        else:
+            fields, stored = previous.jsonl_fields, (previous.chunk_size, previous.overlap)
+    settings = choose_chunk_settings(stored, *given)
+    if settings != choose_chunk_settings(None, *given):
+        _note(
+            args,
+            f"Chunk settings, as in the existing index: --chunk-size {settings[0]} "
+            f"--overlap {settings[1]}.",
+        )
+    if previous is not None and stored is not None and stored != settings:
         _note(
             args,
             "Existing index cannot be reused: it was built with "
-            f"--chunk-size {old[0]} --overlap {old[1]}. Rebuilding it.",
+            f"--chunk-size {stored[0]} --overlap {stored[1]}. Rebuilding it.",
         )
-        return None, previous.jsonl_fields
-    return previous, previous.jsonl_fields
+        previous = None
+    return previous, fields, settings
 
 
 def _jsonl_fields(args: argparse.Namespace, stored: JsonlFields | None) -> JsonlFields:
@@ -588,17 +613,17 @@ def _run_index(args: argparse.Namespace) -> int:
         return 2
     vectors: VectorUpdate | None = None
     try:
-        validate_chunk_settings(args.chunk_size, args.overlap)
+        validate_chunk_settings(*choose_chunk_settings(None, args.chunk_size, args.overlap))
         if not args.directory.is_dir():
             raise NotADirectoryError(f"not a directory: {args.directory.as_posix()}")
         embedder = None if args.embedder is None else _embedder(args.embedder, args)
         choose_jsonl_fields(None, args.jsonl_text_fields, args.jsonl_title_field)  # are they usable?
-        previous, stored = _load_previous(args)
+        previous, stored, (chunk_size, overlap) = _load_previous(args)
         update = update_index(
             args.directory,
             previous,
-            chunk_size=args.chunk_size,
-            overlap=args.overlap,
+            chunk_size=chunk_size,
+            overlap=overlap,
             jsonl_fields=_jsonl_fields(args, stored),
         )
         _warn_skipped(update.skipped)

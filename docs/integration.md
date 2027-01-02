@@ -369,8 +369,9 @@ reply = answer_question("index.json", "Where are the logs stored?") # ask --json
 print(found["results"][0]["citation"], reply["answer"])
 ```
 
-- `index_documents(directory, index_path, *, chunk_size=120, overlap=30,
-  rebuild=False, embedder=None)`
+- `index_documents(directory, index_path, *, chunk_size=None, overlap=None,
+  rebuild=False, embedder=None)`. Without `chunk_size` and `overlap`, the values of
+  the existing index are kept; a new index gets 120 and 30.
 - `search_documents(index_path, query, *, top_k=4, sources=(), min_score=None,
   embedder=None, weight=0.5, min_similarity=None)`
 - `answer_question(index_path, question, *, client=None, top_k=4, sources=(),
