@@ -11,6 +11,7 @@ import re
 import unicodedata
 
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 
 from docuquery.structure import (
     BULLET_RE,
@@ -182,17 +183,66 @@ class TableRow(str):
     """A table row as :func:`split_sentences` returns it, with what it was made of.
 
     ``columns`` holds the names of the columns, and is empty if they are not known.
-    ``cells`` is the text of the row without them.
+    ``cells`` is the text of the row without them, and ``filled`` the number of
+    cells that are not empty.
     """
 
     columns: tuple[str, ...]
     cells: str
+    filled: int
 
     def __new__(cls, text: str, columns: Sequence[str], cells: Sequence[str]) -> TableRow:
         row = super().__new__(cls, text)
         row.columns = tuple(columns)
         row.cells = " | ".join(cells)
+        row.filled = sum(map(bool, cells))
         return row
+
+
+@dataclass(frozen=True, slots=True)
+class HtmlRows:
+    """Rows of an HTML table, whose text does not show where a cell ends.
+
+    ``columns`` holds the names of the columns, and is empty if they are not known.
+    Each of ``rows`` is ``(first line, last line, words in each cell)``, with the lines
+    counted from 0.
+    """
+
+    columns: tuple[str, ...]
+    rows: tuple[tuple[int, int, tuple[int, ...]], ...]
+
+
+@dataclass(slots=True)
+class LineFacts:
+    """What :func:`split_sentences` found out about the lines of a whole document.
+
+    A chunk may not show it: ``items`` are the lines that begin a numbered list item,
+    ``headers`` those with the names of the columns of a table, and ``columns`` holds
+    these names for each line below. Lines are counted from 0.
+    """
+
+    items: set[int] = field(default_factory=set)
+    headers: set[int] = field(default_factory=set)
+    columns: dict[int, tuple[str, ...]] = field(default_factory=dict)
+
+
+def _header_cells(line: str, below: str) -> tuple[str, ...]:
+    """Return the names in the header ``line`` of a table; ``below`` is the line under it.
+
+    In "- | Plan | Storage |" the table stands in a list item, and "-" is no name.
+    """
+    names = _cells(line)
+    if len(names) == len(_cells(below)) + 1:
+        names = _cells(_ITEM_MARKUP_RE.sub("", line))
+    return tuple(names)
+
+
+def cells_before(line: str, position: int) -> int:
+    """How many cells of the table row ``line`` end before the text from ``position`` on."""
+    line, shown = line[:position], line[position:]
+    ended = len(_CELL_END_RE.findall(line)) + shown.startswith("|")
+    row = QUOTE_RE.sub("", line + shown).lstrip()
+    return max(ended - row.startswith("|"), 0)
 
 
 def _quote_row(cells: Sequence[str], header: Sequence[str]) -> str:
@@ -205,6 +255,18 @@ def _quote_row(cells: Sequence[str], header: Sequence[str]) -> str:
     return " | ".join(named)
 
 
+def _split_cells(lines: Sequence[str], counts: Sequence[int]) -> list[str]:
+    """Cut the text of an HTML row into cells of so many words, or return none if it does not fit."""
+    words = " ".join(lines).split()
+    if len(words) != sum(counts):
+        return []
+    cells, position = [], 0
+    for count in counts:
+        cells.append(" ".join(words[position : position + count]))
+        position += count
+    return cells
+
+
 def split_sentences(
     text: str,
     *,
@@ -212,6 +274,11 @@ def split_sentences(
     code_lines: Iterable[tuple[int, int]] | None = None,
     heading_lines: Iterable[tuple[int, int]] = (),
     quote_depth: int = 0,
+    item_lines: Iterable[tuple[int, int]] | None = None,
+    table_columns: Sequence[str] = (),
+    table_cell: int = 0,
+    html_rows: Iterable[HtmlRows] = (),
+    facts: LineFacts | None = None,
 ) -> list[str]:
     """Split ``text`` into cleaned sentences.
 
@@ -244,6 +311,16 @@ def split_sentences(
     The lines in ``heading_lines``, given in the same way, are left out as well.
     ``quote_depth`` is the number of ``>`` that the first line has in the document but
     not in ``text``, because the piece begins behind them.
+
+    The other arguments too are for a piece of a longer document (a
+    :class:`docuquery.chunking.Chunk` has them under the same names). ``item_lines`` are
+    the lines that begin a numbered list item; without it that is judged from ``text``.
+    ``table_columns`` are the names of the columns if ``text`` begins inside a table,
+    and ``table_cell`` is the number of cells of its first line that ``text`` does not
+    show. ``html_rows`` tells which lines are a row of an HTML table. Such a row is a
+    :class:`TableRow` if its columns have names or it is a single sentence.
+
+    ``facts``, if given, is filled with what a piece of ``text`` has to be told.
     """
     lines = text.split("\n")
     if code_lines is not None and code_fences:
@@ -258,13 +335,29 @@ def split_sentences(
     for first, last in heading_lines:
         for number in range(max(first, 0), min(last, len(lines) - 1) + 1):
             left_out[number] = True
+    items: set[int] | None = None
+    if item_lines is not None:
+        items = {
+            number
+            for first, last in item_lines
+            for number in range(max(first, 0), min(last, len(lines) - 1) + 1)
+        }
+    rows = {
+        first: (last, table.columns, words)
+        for table in html_rows
+        for first, last, words in table.rows
+    }
+    row_end = -1  # the last line of the HTML row that is being read
+    row_cells: list[str] = []
+    row_at = 0  # where its sentences begin
+    row_done = False  # it is quoted with names, so its lines need not be read
     sentences: list[str] = []
     current: list[str] = []
-    header: list[str] = []  # of the table that is being read
+    header = tuple(table_columns)  # of the table that is being read
     numbers = ListNumbers()
     markup = _LEADING_MARKUP_RE  # what to remove from the start of the sentence
     in_block = quote_depth > 0  # the line before belongs to the same paragraph or item
-    in_table = False
+    in_table = bool(header)
     depth = quote_depth  # of the block quote
     quoted_code = False
 
@@ -277,7 +370,29 @@ def split_sentences(
             sentences.append(cleaned)
         current.clear()
 
+    def end_row() -> None:
+        """Mark the HTML row that ends here as one, if it is a single sentence."""
+        nonlocal row_end
+        flush()
+        row_end = -1
+        if len(sentences) == row_at + 1 and not isinstance(sentences[-1], TableRow):
+            sentences[-1] = TableRow(sentences[-1], (), row_cells)
+
     for number, (line, skipped) in enumerate(zip(lines, left_out)):
+        if 0 <= row_end < number:
+            end_row()
+            in_block = False
+        if number in rows:
+            last, names, counts = rows[number]
+            row_cells = _split_cells(lines[number : last + 1], counts)
+            if row_cells:
+                flush()
+                row_end, row_at, row_done = last, len(sentences), bool(names)
+                if names:
+                    sentences.append(TableRow(_quote_row(row_cells, names), names, row_cells))
+                    in_block = in_table = False
+        if number <= row_end and row_done:
+            continue
         quote = None if skipped else QUOTE_RE.match(line)
         in_quote = in_block and depth > 0
         if quote and not code_fences and not in_quote and is_comparison(lines, number):
@@ -287,7 +402,8 @@ def split_sentences(
             marks = quote[0].count(">") + (quote_depth if number == 0 else 0)
             if marks > depth:
                 flush()
-                in_block = in_table = False
+                in_block = False
+                in_table = in_table and number == 0  # the table began before the text
             depth = marks
         elif quoted_code or not in_block:
             depth, quoted_code = 0, False
@@ -298,6 +414,8 @@ def split_sentences(
             flush()
             in_block = False
             in_table = in_table and bool(_GRID_RULE_RE.match(line))
+            if facts is not None and in_table and header:
+                facts.columns[number] = header
             continue
         if _HEADING_LINE_RE.match(line):
             flush()
@@ -311,25 +429,36 @@ def split_sentences(
         below = QUOTE_RE.sub("", below) if quote else below
         if _BELOW_HEADER_RE.match(below) and "|" in line and not _BELOW_HEADER_RE.match(line):
             flush()
-            header, in_table, in_block = _cells(line), True, False
+            header, in_table, in_block = _header_cells(line, below), True, False
+            if facts is not None:
+                facts.headers.add(number)
             continue
         if _BELOW_HEADER_RE.match(line):
             flush()
-            header = header if in_table else []
+            header = header if in_table else ()
             in_table, in_block = True, False
+            if facts is not None and header:
+                facts.columns[number] = header
             continue
         if _ROW_RE.match(line) or (in_table and "|" in line):
             flush()
             if not in_table:
-                header, in_table = [], True
+                header, in_table = (), True
+            if facts is not None and header:
+                facts.columns[number] = header
             cells = _cells(line)
-            row = _WHITESPACE_RE.sub(" ", _quote_row(cells, header))
+            names = header[table_cell:] if number == 0 else header
+            row = _WHITESPACE_RE.sub(" ", _quote_row(cells, names))
             if row:
                 sentences.append(TableRow(row, header, cells))
             in_block = False
             continue
         in_table = False
-        numbered = numbers.starts_item(line, in_paragraph=in_block)
+        numbered = (
+            numbers.starts_item(line, in_paragraph=in_block) if items is None else number in items
+        )
+        if facts is not None and numbered:
+            facts.items.add(number)
         if numbered or BULLET_RE.match(line):
             flush()
             markup = _ITEM_MARKUP_RE
@@ -342,5 +471,7 @@ def split_sentences(
             current.append(word)
             if ends_sentence(word, first_on_line=position == label):
                 flush()
+    if row_end >= 0:
+        end_row()
     flush()
     return sentences

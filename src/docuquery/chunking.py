@@ -13,6 +13,7 @@ from typing import Any
 
 from docuquery.htmlpage import HTML_EXTENSIONS, page_encoding
 from docuquery.structure import MARKDOWN_EXTENSIONS, QUOTE_RE, Section, parse_with_code
+from docuquery.text import HtmlRows, LineFacts, cells_before, split_sentences
 
 DEFAULT_CHUNK_SIZE = 120
 DEFAULT_OVERLAP = 30
@@ -34,9 +35,15 @@ class Chunk:
     right even when the chunk starts or ends in the middle of a code block.
     :func:`chunk_text` always fills it in; ``None`` means "not known", for a
     chunk that was put together by hand. ``heading_lines`` lists the lines that
-    are a heading in the same way. ``quote_depth`` is for a chunk that begins in
-    the middle of a line of a block quote: the number of ``>`` at the start of that
-    line that ``text`` does not show.
+    are a heading in the same way, also of a table whose rows are not in ``text``.
+
+    The other fields too hold what ``text`` does not show. ``quote_depth`` is for a
+    chunk that begins in the middle of a line of a block quote: the number of ``>`` at
+    the start of that line that are missing. ``item_lines`` lists the lines that begin a
+    numbered list item, or is ``None`` if that is not known. ``table_columns`` are the
+    names of the columns if the chunk begins inside a table, below its header, and
+    ``table_cell`` is the number of cells of its first line that are missing.
+    ``html_rows`` tells which lines are the rows of an HTML table.
     """
 
     id: str
@@ -49,6 +56,10 @@ class Chunk:
     code_lines: tuple[tuple[int, int], ...] | None = None
     heading_lines: tuple[tuple[int, int], ...] | None = None
     quote_depth: int = 0
+    item_lines: tuple[tuple[int, int], ...] | None = None
+    table_columns: tuple[str, ...] = ()
+    table_cell: int = 0
+    html_rows: tuple[HtmlRows, ...] = ()
 
     @property
     def citation(self) -> str:
@@ -60,9 +71,17 @@ class Chunk:
     def to_dict(self) -> dict[str, Any]:
         """Serialise the chunk to a JSON-compatible dict."""
         data = asdict(self)
-        for name in ("code_lines", "heading_lines"):
+        for name in ("code_lines", "heading_lines", "item_lines"):
             if data[name] is not None:
                 data[name] = [list(span) for span in data[name]]
+        data["table_columns"] = list(self.table_columns)
+        data["html_rows"] = [
+            {
+                "columns": list(table.columns),
+                "rows": [[first, last, list(words)] for first, last, words in table.rows],
+            }
+            for table in self.html_rows
+        ]
         return data
 
     @classmethod
@@ -71,9 +90,9 @@ class Chunk:
 
         Raises:
             ValueError: if the source is not a relative path inside the document
-                folder, the index or the quote depth is negative, the line range is impossible or
-                ``code_lines`` or ``heading_lines`` are not ascending ranges
-                inside the chunk.
+                folder, the index or another number is negative, the line range is
+                impossible, or the lines of ``code_lines``, ``heading_lines``,
+                ``item_lines`` or ``html_rows`` are not ascending ranges inside the chunk.
         """
         chunk = cls(
             id=str(data["id"]),
@@ -86,6 +105,10 @@ class Chunk:
             code_lines=_spans_from_json(data, "code_lines"),
             heading_lines=_spans_from_json(data, "heading_lines"),
             quote_depth=int(data.get("quote_depth", 0)),  # up to 0.9.0 there was none
+            item_lines=_spans_from_json(data, "item_lines"),
+            table_columns=_names_from_json(data.get("table_columns", [])),
+            table_cell=int(data.get("table_cell", 0)),
+            html_rows=_html_rows_from_json(data.get("html_rows", [])),
         )
         if not is_safe_source(chunk.source):
             raise ValueError(f"chunk source {chunk.source!r} is not a path inside the folder")
@@ -93,16 +116,24 @@ class Chunk:
             raise ValueError(f"chunk index {chunk.index} is negative")
         if chunk.quote_depth < 0:
             raise ValueError(f"chunk quote_depth {chunk.quote_depth} is negative")
+        if chunk.table_cell < 0:
+            raise ValueError(f"chunk table_cell {chunk.table_cell} is negative")
         if not 1 <= chunk.start_line <= chunk.end_line:
             raise ValueError(
                 f"chunk lines {chunk.start_line}-{chunk.end_line} are not a valid range"
             )
+        html_lines = [(first, last) for table in chunk.html_rows for first, last, _ in table.rows]
+        # Not end_line - start_line: in HTML and JSON Lines a line of the file can give many.
+        bottom = chunk.text.count("\n")
         for name, spans in (
-            ("code_lines", chunk.code_lines), ("heading_lines", chunk.heading_lines)
+            ("code_lines", chunk.code_lines),
+            ("heading_lines", chunk.heading_lines),
+            ("item_lines", chunk.item_lines),
+            ("html_rows", html_lines),
         ):
             previous = -1
             for first, last in spans or ():
-                if not previous < first <= last <= chunk.end_line - chunk.start_line:
+                if not previous < first <= last <= bottom:
                     raise ValueError(f"chunk {name} {first}-{last} are not inside the chunk")
                 previous = last
         return chunk
@@ -121,6 +152,27 @@ def _spans_from_json(data: dict[str, Any], name: str) -> tuple[tuple[int, int], 
     )):
         raise ValueError(f"chunk {name} must be a list of [first, last] line numbers")
     return tuple((span[0], span[1]) for span in spans)
+
+
+def _names_from_json(names: Any) -> tuple[str, ...]:
+    """Read the names of columns that :meth:`Chunk.to_dict` stored."""
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ValueError("chunk column names must be a list of strings")
+    return tuple(names)
+
+
+def _html_rows_from_json(tables: Any) -> tuple[HtmlRows, ...]:
+    """Read the rows of HTML tables that :meth:`Chunk.to_dict` stored."""
+    found = []
+    for table in tables:
+        rows = []
+        for first, last, words in table["rows"]:
+            numbers = (first, last, *words)
+            if not all(type(number) is int and number >= 0 for number in numbers):
+                raise ValueError("chunk html_rows must hold line numbers and word counts")
+            rows.append((first, last, tuple(words)))
+        found.append(HtmlRows(_names_from_json(table["columns"]), tuple(rows)))
+    return tuple(found)
 
 
 def _line_spans(numbers: set[int], first: int, last: int) -> tuple[tuple[int, int], ...]:
@@ -241,6 +293,18 @@ def chunk_text(
     words, sections, code, headings = parse_with_code(
         text, markdown=source.lower().endswith(MARKDOWN_EXTENSIONS)
     )
+    lines = text.split("\n")
+    line_starts = [0]
+    for line in lines:
+        line_starts.append(line_starts[-1] + len(line) + 1)
+    facts = LineFacts()
+    split_sentences(  # read as a whole: a chunk does not show what stands before it
+        text,
+        code_fences=source.lower().endswith(MARKDOWN_EXTENSIONS),
+        code_lines=[(number, number) for number in code],
+        heading_lines=[(number, number) for number in headings],
+        facts=facts,
+    )
     chunks: list[Chunk] = []
     for section in sections:
         for start, end in _windows(section, chunk_size, overlap):
@@ -248,6 +312,13 @@ def chunk_text(
             index = len(chunks)
             shown = QUOTE_RE.match(text[first.start : last.end].partition("\n")[0])
             marks = shown[0].count(">") if shown else 0
+            top, bottom = first.line - 1, last.line - 1
+            begun = first.start - line_starts[top]  # where in its line the chunk begins
+            whole_line = not QUOTE_RE.sub("", lines[top][:begun]).strip()
+            columns = facts.columns.get(top, ())
+            if sum(len(name.split()) for name in columns) > chunk_size:
+                columns = ()  # it would take more room than the chunks themselves
+            cut_off = {bottom} & facts.headers  # of a table that begins in the next chunk
             chunks.append(
                 Chunk(
                     id=f"{source}#{index}",
@@ -257,9 +328,12 @@ def chunk_text(
                     start_line=first.line,
                     end_line=last.line,
                     heading=section.heading,
-                    code_lines=_line_spans(code, first.line - 1, last.line - 1),
-                    heading_lines=_line_spans(headings, first.line - 1, last.line - 1),
+                    code_lines=_line_spans(code, top, bottom),
+                    heading_lines=_line_spans(headings | cut_off, top, bottom),
                     quote_depth=max(section.quotes.get(first.line, 0) - marks, 0),
+                    item_lines=_line_spans(facts.items - (set() if whole_line else {top}), top, bottom),
+                    table_columns=columns,
+                    table_cell=cells_before(lines[top], begun) if columns else 0,
                 )
             )
     return chunks

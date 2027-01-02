@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from typing import Any
@@ -29,6 +30,7 @@ from typing import Any
 from docuquery.chunking import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP, Chunk, chunk_text
 from docuquery.htmlpage import HTML_EXTENSIONS, OpenElements
 from docuquery.structure import HEADING_SEPARATOR
+from docuquery.text import HtmlRows
 
 RST_EXTENSIONS: tuple[str, ...] = (".rst",)
 JSONL_EXTENSIONS: tuple[str, ...] = (".jsonl",)
@@ -75,19 +77,36 @@ class JsonlFields:
             raise ValueError("the JSON Lines title field (--jsonl-title-field) must be a name")
 
 
+@dataclass(slots=True)
+class RowLines:
+    """The lines of a part, counted from 0, that hold one row of an HTML table.
+
+    ``words`` has the number of words in each cell and ``columns`` the names of the
+    columns, if they are known. ``is_header`` tells that the row holds these names.
+    """
+
+    first: int
+    last: int
+    words: tuple[int, ...]
+    columns: tuple[str, ...] = ()
+    is_header: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class Part:
     """Plain text under one heading.
 
     ``lines`` has one entry per line of ``text``: the 1-based line of the
     source file that line was taken from. It never decreases. ``is_heading``
-    tells that the text is the heading itself, which has nothing below it.
+    tells that the text is the heading itself, which has nothing below it. ``rows``
+    are the rows of the HTML tables in it.
     """
 
     heading: str
     text: str
     lines: list[int]
     is_heading: bool = False
+    rows: tuple[RowLines, ...] = ()
 
 
 class _Sections:
@@ -98,6 +117,7 @@ class _Sections:
         self._open: list[tuple[int, str]] = []
         self._own: tuple[int, str, int] | None = None
         self._lines: list[tuple[str, int]] = []
+        self._rows: list[RowLines] = []
 
     @property
     def has_text(self) -> bool:
@@ -108,6 +128,27 @@ class _Sections:
         """Add a line of text; an empty one separates paragraphs and is kept once."""
         if text or (self._lines and self._lines[-1][0]):
             self._lines.append((text, line))
+
+    @property
+    def size(self) -> int:
+        """How many lines the current section has."""
+        return len(self._lines)
+
+    def add_row(
+        self, start: int, words: tuple[int, ...], columns: tuple[str, ...]
+    ) -> RowLines | None:
+        """Note that the lines from ``start`` on are a table row with so many words in its cells."""
+        last = len(self._lines)
+        while last > start and not self._lines[last - 1][0]:
+            last -= 1
+        while start < last and not self._lines[start][0]:
+            start += 1
+        found = " ".join(text for text, _ in self._lines[start:last]).split()
+        if start == last or len(found) != sum(words):
+            return None
+        row = RowLines(start, last - 1, words, columns)
+        self._rows.append(row)
+        return row
 
     def heading(self, level: int, title: str, line: int) -> None:
         """Start the section of a heading found on ``line``."""
@@ -124,12 +165,14 @@ class _Sections:
         if lines:
             texts = [text for text, _ in lines]
             texts[0] = texts[0].lstrip()
-            self.parts.append(Part(path, "\n".join(texts), [number for _, number in lines]))
+            numbers = [number for _, number in lines]
+            self.parts.append(Part(path, "\n".join(texts), numbers, rows=tuple(self._rows)))
         elif self._own is not None and (next_level is None or next_level <= self._own[0]):
             # No text below this heading and no deeper heading that would carry
             # its title: keep the title as the text, so it can still be found.
             self.parts.append(Part(path, self._own[1], [self._own[2]], is_heading=True))
         self._lines = []
+        self._rows = []
 
     def finish(self) -> list[Part]:
         self._close(None)
@@ -147,12 +190,51 @@ _PARAGRAPH_ELEMENTS = frozenset(
     "search section summary table tbody tfoot thead ul".split()
 )
 _LINE_ELEMENTS = frozenset({"br", "dd", "dt", "li", "option", "tr"})
+_ROW_GROUPS = frozenset({"caption", "tbody", "tfoot", "thead"})
 # These also start a paragraph. A line may end anywhere in the file, so only an empty
 # line shows where the next row of a table, or the next term of a list, begins.
 _ROW_ELEMENTS = frozenset({"dt", "tr"})
 # A word never runs on across the edge of these.
 _SPACED_ELEMENTS = frozenset({"button", "select", "td", "textarea", "th"})
 _HEADING_ELEMENTS = {f"h{level}": level for level in range(1, 7)}
+
+
+class _CellStart(str):
+    """The blank before the text of a table cell, which can be told from other blanks."""
+
+
+class _Row:
+    """The table row that is being read: its cells, and whether all of them are ``<th>``."""
+
+    def __init__(self, start: int) -> None:
+        self.start = start  # its first line in the section
+        self.cells: list[list[str]] = [[]]  # the first one is for text outside of a cell
+        self.only_names = True
+        self.has_spans = False  # a cell covers more than one column or row
+
+    def cell(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Take note of the start tag of a cell."""
+        self.only_names = self.only_names and tag == "th"
+        self.has_spans = self.has_spans or any(
+            name in ("colspan", "rowspan") and (value or "1").strip() != "1" for name, value in attrs
+        )
+
+    def take(self, pieces: list[str], prefix: str) -> None:
+        """Add the text of one line; ``prefix`` is what the reader puts before it."""
+        for piece in pieces:
+            if isinstance(piece, _CellStart):
+                self.cells.append([])
+            elif prefix and piece.strip():
+                self.cells[-1].append(prefix + piece)
+                prefix = ""
+            else:
+                self.cells[-1].append(piece)
+        self.cells[-1].append(" ")
+
+    def texts(self) -> list[str]:
+        """Return the text of each cell, or nothing if there is text between them."""
+        outside, *cells = (" ".join("".join(cell).split()) for cell in self.cells)
+        return [] if outside else cells
 
 
 class _HTMLReader(HTMLParser):
@@ -174,10 +256,34 @@ class _HTMLReader(HTMLParser):
         self._prefix = ""
         self._pre = 0
         self._elements = OpenElements()
+        self._tables: list[RowLines | None] = []  # the last row of names of each open table
+        # What it says, by depth; None if no one can tell whose name is whose.
+        self._names: dict[int, tuple[str, ...] | None] = {}
+        self._row: _Row | None = None
+
+    def _end_row(self) -> None:
+        """Note which lines hold the table row that ends here, and where its cells are."""
+        row, self._row = self._row, None
+        cells = row.texts() if row is not None else []
+        if row is None or not self._tables or sum(map(bool, cells)) < 2:
+            return
+        depth = len(self._tables)
+        names, header = self._names.get(depth, ()) or (), self._tables[-1]
+        if row.only_names or row.has_spans or len(names) != len(cells):
+            names = ()
+        found = self.sections.add_row(row.start, tuple(len(cell.split()) for cell in cells), names)
+        if row.only_names and row.has_spans:
+            self._names[depth] = None
+        elif row.only_names and found is not None and self._names.get(depth, ()) is not None:
+            self._tables[-1], self._names[depth] = found, tuple(cells)
+        elif names and header is not None:
+            header.is_header = True  # only now: in some tables every cell is a <th>
 
     def _flush(self, *, paragraph: bool) -> None:
         """End the current line of text; with ``paragraph``, the paragraph as well."""
         raw = "".join(self._buffer)
+        if self._row is not None:
+            self._row.take(self._buffer, self._prefix)
         self._buffer.clear()
         text = raw.rstrip() if self._pre else " ".join(raw.split())
         if text.strip():
@@ -206,6 +312,7 @@ class _HTMLReader(HTMLParser):
         if title:
             self.sections.heading(level, title, line)
             self._paragraph = False
+            self._row = None  # it goes on in another section
 
     def _pass_hidden(self, tag: str) -> None:
         """End the line or paragraph where a hidden element was left out."""
@@ -265,12 +372,25 @@ class _HTMLReader(HTMLParser):
         if tag in _PARAGRAPH_ELEMENTS:
             self._flush(paragraph=True)
             self._pre += tag == "pre"
+            if tag == "table":
+                self._row = None  # a row with a table in it is there for the layout
+                self._tables.append(None)
+                self._names.pop(len(self._tables), None)
+            elif tag in _ROW_GROUPS:
+                self._end_row()
         elif tag in _LINE_ELEMENTS:
             self._flush(paragraph=tag in _ROW_ELEMENTS)
             if tag == "li":
                 self._prefix = "- "
+            elif tag == "tr":
+                self._end_row()
+                self._row = _Row(self.sections.size) if self._tables else None
         elif tag in _SPACED_ELEMENTS:
-            self._buffer.append(" ")
+            if self._row is not None and tag in ("td", "th"):
+                self._row.cell(tag, attrs)
+                self._buffer.append(_CellStart(" "))
+            else:
+                self._buffer.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
         if self._skip:
@@ -297,10 +417,17 @@ class _HTMLReader(HTMLParser):
             self._flush(paragraph=True)
             if tag == "pre" and self._pre:
                 self._pre -= 1
+            if tag == "table" and self._tables:
+                self._end_row()
+                self._tables.pop()
+            elif tag in _ROW_GROUPS:
+                self._end_row()
         elif tag in _LINE_ELEMENTS:
             self._flush(paragraph=tag == "tr")
             if tag == "li":
                 self._prefix = ""
+            elif tag == "tr":
+                self._end_row()
         elif tag in _SPACED_ELEMENTS:
             self._buffer.append(" ")
 
@@ -329,6 +456,7 @@ class _HTMLReader(HTMLParser):
         self._end_title()
         self._end_heading()
         self._flush(paragraph=True)
+        self._end_row()
         parts = self.sections.finish()
         if not self.title:
             return parts
@@ -619,6 +747,29 @@ def is_jsonl(source: str) -> bool:
     return source.lower().endswith(JSONL_EXTENSIONS)
 
 
+def _rows_in(
+    piece: Chunk, rows: tuple[RowLines, ...], chunk_size: int
+) -> tuple[tuple[HtmlRows, ...], list[tuple[int, int]]]:
+    """Return the HTML table rows that are whole in ``piece``, and the lines with names only."""
+    lines = piece.text.split("\n")
+    tables: list[tuple[tuple[str, ...], list[tuple[int, int, tuple[int, ...]]]]] = []
+    headers: list[tuple[int, int]] = []
+    for row in rows:
+        first, last = row.first - piece.start_line + 1, row.last - piece.start_line + 1
+        if len(" ".join(lines[first : last + 1]).split()) != sum(row.words):
+            continue  # cut by the edge of the chunk
+        if row.is_header:
+            headers.append((first, last))
+            continue
+        columns = row.columns
+        if sum(len(name.split()) for name in columns) > chunk_size:
+            columns = ()  # it would take more room than the chunks themselves
+        if not tables or tables[-1][0] != columns:
+            tables.append((columns, []))
+        tables[-1][1].append((first, last, row.words))
+    return tuple(HtmlRows(columns, tuple(found)) for columns, found in tables), headers
+
+
 @dataclass(slots=True)
 class Document:
     """One file, ready to be chunked.
@@ -651,9 +802,17 @@ class Document:
             return chunk_text(self.text, self.source, chunk_size, overlap, **options)
         chunks: list[Chunk] = []
         for part in self.parts:
+            row_starts = [row.first for row in part.rows]
             for piece in chunk_text(part.text, self.source, chunk_size, overlap, **options):
                 index = len(chunks)
                 start = part.lines[piece.start_line - 1]
+                rows = part.rows[
+                    bisect_left(row_starts, piece.start_line - 1) : bisect_left(
+                        row_starts, piece.end_line
+                    )
+                ]
+                html_rows, names = _rows_in(piece, rows, chunk_size)
+                headings = ((0, 0),) if part.is_heading else piece.heading_lines or ()
                 chunks.append(
                     replace(
                         piece,
@@ -663,7 +822,8 @@ class Document:
                         end_line=max(start, part.lines[piece.end_line - 1]),
                         heading=part.heading,
                         code_lines=(),
-                        heading_lines=((0, 0),) if part.is_heading else (),
+                        heading_lines=tuple(sorted({*headings, *names})),
+                        html_rows=html_rows,
                     )
                 )
         return chunks

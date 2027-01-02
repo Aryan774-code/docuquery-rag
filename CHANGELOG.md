@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.10.0 - 2027-01-02
+
+**The index has to be rebuilt.** Run `docuquery index <dir>` once after the
+upgrade, with `--embedder` if you use `--hybrid`. Until then `ask`, `search`,
+`status` and `eval` stop with exit code 2 and say so. The chunk settings and the
+JSON Lines fields are kept. The text and the lines of the chunks, search results and
+scores stay the same, so vectors are reused. The index file format is now version 8,
+because each chunk stores what its text does not show: the columns of a table that began
+before it, its numbered list items and its HTML table rows.
+
+### Fixed
+
+- **A number in a list no longer changes a value in the answer.** If a chunk began inside
+  a numbered list whose items do not end with a full stop, the offline answerer took the
+  number of the next item for the end of the sentence: "Turn the valve H to mark 80" was
+  quoted as "Turn the valve H to mark 80 9." This happened since 0.8.1.
+- **Every row of a long table can be found.** Only the rows in the same chunk as the
+  header had the names of their columns. Asked "What is the timeout of E100?", the answer
+  was the first rows of the table, because "timeout" matched there, and the row of E100 was
+  missing. Rows of every chunk now have the names.
+- **Short rows are quoted.** A row of fewer than four words, such as `E100 | 300`, was
+  left out like a fragment of a sentence. It now counts if one of its cells has a word of
+  the question.
+- **Rows of HTML tables are rows.** `<tr><td>E100</td><td>300</td></tr>` was also left out
+  as too short. It is now quoted, with the names of its columns if the table has a row of
+  `<th>` cells: `Code: E100 | Timeout: 300`. With `colspan` or `rowspan` in the way, the
+  row is quoted without names.
+- The names of a table in a list item, `- | Plan | Storage |`, no longer begin with the
+  mark of the item.
+
 ## 0.9.2 - 2027-01-02
 
 Only the answers of the offline answerer change. An index of 0.9.0 or 0.9.1 can be used as

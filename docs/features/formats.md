@@ -57,7 +57,7 @@ Query: family ticket
 - **Layout.** Block elements (`<p>`, `<div>`, `<table>`, lists and so on), table
   rows and the terms of a `<dl>` begin a paragraph; `<br>`, list items and the
   descriptions of a `<dl>` begin a line. A list item starts with `- `. The cells of a
-  table row are joined by a space, and the text of a `<button>`, `<select>` or
+  table row are joined by a space (the offline answerer still knows them as cells), and the text of a `<button>`, `<select>` or
   `<textarea>` is set apart by one. Inside `<pre>` the line breaks and the indentation are kept.
   Elsewhere runs of white space become one space, and a line break in the
   file stays a line break.
@@ -277,9 +277,8 @@ returns the chunks `index` stores.
 - Files ending in `.html`, `.htm`, `.rst` or `.jsonl` used to be passed over.
   They are now indexed, and `status` counts them. The first `index` run after
   an upgrade lists them as added; chunks of `.txt` and `.md` files are reused
-  as before if the index was written by version 0.9.0 or later. An older index is
-  built again as a whole. In an index of 0.9.0, files with a `>` in them and `.jsonl`
-  files are read again once, to store where chunks begin in a block quote.
+  as before if the index was written by version 0.10.0 or later. An older index is
+  built again as a whole.
 - HTML files indexed by version 0.8.0 or older are read again by the first
   `index` run after an upgrade, although they did not change, so table rows and
   buttons are separated and, if version 0.5.1 or older wrote the index, hidden text
