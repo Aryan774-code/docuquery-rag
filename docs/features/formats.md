@@ -54,10 +54,11 @@ Query: family ticket
   where its last line of text starts. A page that is written on one long line
   is still split into paragraphs at its block elements, but all its chunks
   cite line 1.
-- **Layout.** Block elements (`<p>`, `<div>`, `<table>`, lists and so on) end
-  a paragraph; `<br>`, list items, table rows and definition terms end a
-  line. A list item starts with `- `. The cells of a table row are joined by a
-  space. Inside `<pre>` the line breaks and the indentation are kept.
+- **Layout.** Block elements (`<p>`, `<div>`, `<table>`, lists and so on), table
+  rows and the terms of a `<dl>` begin a paragraph; `<br>`, list items and the
+  descriptions of a `<dl>` begin a line. A list item starts with `- `. The cells of a
+  table row are joined by a space, and the text of a `<button>`, `<select>` or
+  `<textarea>` is set apart by one. Inside `<pre>` the line breaks and the indentation are kept.
   Elsewhere runs of white space become one space, and a line break in the
   file stays a line break.
 - **Broken markup is not an error.** The parser reads what it can. As in a
@@ -278,9 +279,10 @@ returns the chunks `index` stores.
   an upgrade lists them as added; chunks of `.txt` and `.md` files are reused
   as before if the index was written by version 0.8.0 or later. An older index is
   built again as a whole.
-- HTML files indexed by version 0.5.1 or older are read again by the first
-  `index` run after an upgrade, although they did not change, so hidden text
-  leaves the index. Until that run it is still there, and `status` does not
+- HTML files indexed by version 0.8.0 or older are read again by the first
+  `index` run after an upgrade, although they did not change, so table rows and
+  buttons are separated and, if version 0.5.1 or older wrote the index, hidden text
+  leaves it. Until that run the old text is still there, and `status` does not
   say so. The summary line counts these files as unchanged.
 - `--index` may no longer be a path with one of these extensions inside the
   document folder, for the same reason it may not be a `.md` path there.
