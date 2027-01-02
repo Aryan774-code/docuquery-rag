@@ -28,7 +28,7 @@ from docuquery.text import tokenize
 
 # Raise this whenever the file layout, the chunker or the tokenizer changes:
 # incremental updates reuse stored chunks and terms only within one version.
-FORMAT_VERSION = 5
+FORMAT_VERSION = 6
 # Goes up when the same HTML file gives other text than before: the chunks of an
 # index with a lower number are then not reused for HTML files.
 HTML_READER = 2
@@ -296,6 +296,44 @@ def stored_jsonl_fields(path: Path) -> JsonlFields | None:
         return _stored_jsonl_fields(data)
     except (AttributeError, OSError, RecursionError, TypeError, ValueError):
         return None
+
+
+def stored_chunk_settings(path: Path) -> tuple[int, int] | None:
+    """The chunk size and overlap of the index at ``path``, or None if they cannot be read.
+
+    An index of another format version has them too, so an upgrade keeps them.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if "format_version" not in data:
+            return None
+        if data["format_version"] == FORMAT_VERSION:
+            index = DocIndex.from_dict(data)
+            return index.chunk_size, index.overlap
+        chunk_size, overlap = data["chunk_size"], data["overlap"]
+        if type(chunk_size) is not int or type(overlap) is not int:
+            return None
+        validate_chunk_settings(chunk_size, overlap)
+    except (AttributeError, KeyError, OSError, RecursionError, TypeError, ValueError):
+        return None
+    return chunk_size, overlap
+
+
+def choose_chunk_settings(
+    stored: tuple[int, int] | None, chunk_size: int | None = None, overlap: int | None = None
+) -> tuple[int, int]:
+    """The chunk size and overlap to index with.
+
+    ``stored`` are those of the existing index, if there is one. They are used
+    when neither value is given. The two depend on each other, so as soon as one
+    is given the other one is the default, not the stored value.
+    """
+    if chunk_size is None and overlap is None and stored is not None:
+        return stored
+    return (
+        DEFAULT_CHUNK_SIZE if chunk_size is None else chunk_size,
+        DEFAULT_OVERLAP if overlap is None else overlap,
+    )
 
 
 def is_index_file(path: Path) -> bool:

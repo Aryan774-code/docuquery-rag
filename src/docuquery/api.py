@@ -25,7 +25,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from docuquery.chunking import DEFAULT_CHUNK_SIZE, DEFAULT_OVERLAP
 from docuquery.embeddings import (
     DEFAULT_WEIGHT,
     Embedder,
@@ -44,7 +43,9 @@ from docuquery.index import (
     IndexStatus,
     IndexUpdate,
     RetrievedChunk,
+    choose_chunk_settings,
     choose_jsonl_fields,
+    stored_chunk_settings,
     stored_jsonl_fields,
     update_index,
 )
@@ -190,8 +191,8 @@ def index_documents(
     directory: str | os.PathLike[str],
     index_path: str | os.PathLike[str],
     *,
-    chunk_size: int = DEFAULT_CHUNK_SIZE,
-    overlap: int = DEFAULT_OVERLAP,
+    chunk_size: int | None = None,
+    overlap: int | None = None,
     rebuild: bool = False,
     embedder: Embedder | None = None,
     jsonl_text_fields: Sequence[str] | None = None,
@@ -203,6 +204,10 @@ def index_documents(
     Lines record that are indexed (:class:`docuquery.formats.JsonlFields`). One
     that is ``None`` stays as it is in the existing index, also with
     ``rebuild``; in a new index it is ``("text",)`` and ``"title"``.
+
+    With neither ``chunk_size`` nor ``overlap``, both stay as they are in the
+    existing index, also with ``rebuild``; in a new index, or next to a value that
+    is given, they are 120 and 30.
 
     An existing index at ``index_path`` is updated unless ``rebuild`` is true.
     With ``embedder``, vectors for a hybrid search are written beside the index.
@@ -220,18 +225,23 @@ def index_documents(
     previous: DocIndex | None = None
     old_vectors: VectorStore | None = None
     if rebuild:
-        stored = stored_jsonl_fields(target)
+        stored, settings = stored_jsonl_fields(target), stored_chunk_settings(target)
     else:
         try:
             previous = DocIndex.load(target)
         except (FileNotFoundError, IndexFormatError):
             previous = None
-        stored = stored_jsonl_fields(target) if previous is None else previous.jsonl_fields
+        if previous is None:
+            stored, settings = stored_jsonl_fields(target), stored_chunk_settings(target)
+        else:
+            stored = previous.jsonl_fields
+            settings = (previous.chunk_size, previous.overlap)
         if embedder is not None:
             try:
                 old_vectors = VectorStore.load(vectors_path(target))
             except (FileNotFoundError, VectorStoreError):
                 old_vectors = None
+    chunk_size, overlap = choose_chunk_settings(settings, chunk_size, overlap)
     update = update_index(
         root,
         previous,

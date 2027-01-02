@@ -80,12 +80,14 @@ class Part:
     """Plain text under one heading.
 
     ``lines`` has one entry per line of ``text``: the 1-based line of the
-    source file that line was taken from. It never decreases.
+    source file that line was taken from. It never decreases. ``is_heading``
+    tells that the text is the heading itself, which has nothing below it.
     """
 
     heading: str
     text: str
     lines: list[int]
+    is_heading: bool = False
 
 
 class _Sections:
@@ -126,7 +128,7 @@ class _Sections:
         elif self._own is not None and (next_level is None or next_level <= self._own[0]):
             # No text below this heading and no deeper heading that would carry
             # its title: keep the title as the text, so it can still be found.
-            self.parts.append(Part(path, self._own[1], [self._own[2]]))
+            self.parts.append(Part(path, self._own[1], [self._own[2]], is_heading=True))
         self._lines = []
 
     def finish(self) -> list[Part]:
@@ -655,6 +657,7 @@ class Document:
                         end_line=max(start, part.lines[piece.end_line - 1]),
                         heading=part.heading,
                         code_lines=(),
+                        heading_lines=((0, 0),) if part.is_heading else (),
                     )
                 )
         return chunks

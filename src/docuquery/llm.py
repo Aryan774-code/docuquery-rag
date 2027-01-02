@@ -19,7 +19,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from docuquery.index import RetrievedChunk
 from docuquery.net import check_http_url
-from docuquery.structure import MARKDOWN_EXTENSIONS
+from docuquery.structure import MARKDOWN_EXTENSIONS, parse_with_code
 from docuquery.text import split_sentences, tokenize
 
 DEFAULT_MODEL = "claude-sonnet-5-6"
@@ -88,9 +88,9 @@ class ExtractiveClient:
 
     Each sentence is scored by the fraction of distinct question terms it
     contains, plus a small bonus for coming from a higher-ranked chunk.
-    Sentences with no overlap are never returned, and neither are very short
-    fragments (headings), sentences that are themselves questions, or lines of
-    fenced code in Markdown sources.
+    Sentences with no overlap are never returned, and neither are headings, very
+    short fragments, sentences that are themselves questions, or lines of fenced
+    code in Markdown sources.
 
     After each call :attr:`last_cited` holds the ranks of the chunks that were
     quoted. A quoted sentence can itself contain text such as ``[2]``, so the
@@ -118,10 +118,15 @@ class ExtractiveClient:
         seen: set[str] = set()
         for context in contexts:
             markdown = context.chunk.source.lower().endswith(MARKDOWN_EXTENSIONS)
+            headings = context.chunk.heading_lines
+            if headings is None:  # a chunk put together by hand
+                found = parse_with_code(context.chunk.text, markdown=markdown)[3]
+                headings = tuple((number, number) for number in found)
             sentences = split_sentences(
                 context.chunk.text,
                 code_fences=markdown,
                 code_lines=context.chunk.code_lines,
+                heading_lines=headings,
             )
             for position, sentence in enumerate(sentences):
                 if len(sentence.split()) < self.min_words or sentence.endswith("?"):
