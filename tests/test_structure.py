@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import random
 import re
+import time
 from pathlib import Path
 
 import pytest
 
 from docuquery.chunking import Chunk, chunk_text
 from docuquery.index import build_index
+from docuquery.structure import parse_with_code
 
 
 def assert_exact_citations(chunks: list[Chunk], text: str, chunk_size: int, overlap: int) -> None:
@@ -225,3 +227,78 @@ def test_chunks_never_start_mid_sentence_when_sentences_fit():
         for chunk in chunk_text(text, "a.txt", chunk_size=chunk_size, overlap=overlap):
             assert re.match(r"S\d+ ", chunk.text)
             assert chunk.text.endswith(".")
+
+
+# --- code fences in lists -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "- Run:\n\n  ```sh\n  make\n    ```",  # closed further in than it was opened
+        "- Run:\n\n  ```sh\n  make\n```",  # and further out
+        "- ```sh\n  make\n  ```",
+        "1. ```sh\n   make\n   ```",
+        "1.  Run:\n\n    ```sh\n    make\n    ```",
+        "1.\tRun:\n\n\t```sh\n\tmake\n\t```",
+        "10. Run:\n    ~~~\n    make\n    ~~~",
+        "- a\n  - Run:\n\n    ```sh\n    make\n    ```",
+        "- a\n  - b\n    1. Run:\n\n       ```sh\n       make\n       ```",
+        "- 1. Run:\n\n     ```sh\n     make\n     ```",
+        "- Run the\nprogram:\n\n  ```sh\n  make\n    ```",  # the item goes on without indentation
+        "1.  Run:\n\n    ```sh\n# make\n    ```",  # code that is not indented
+        "- Run:\n\n  ```sh\n  make",  # never closed: ends with the list
+    ],
+)
+def test_a_code_block_in_a_list_is_code_and_ends_where_it_does(item: str):
+    text = f"# Guide\n\n{item}\n\n## Restore\n\nAsk the operator."
+    lines = text.split("\n")
+    _, sections, code, _ = parse_with_code(text, markdown=True)
+    assert [section.heading for section in sections] == ["Guide", "Guide > Restore"]
+    assert next(n for n, line in enumerate(lines) if "make" in line) in code
+    assert all(n in code for n, line in enumerate(lines) if "```" in line or "~~~" in line)
+    assert not code.intersection([0, *range(lines.index("## Restore"), len(lines))])
+
+
+def test_a_block_that_is_never_closed_in_a_list_does_not_take_the_next_one_with_it():
+    text = "- ```sh\n  one\n\n## Two\n\n```sh\ntwo\n```\n\n## Three\n\nText."
+    _, sections, code, _ = parse_with_code(text, markdown=True)
+    assert [section.heading for section in sections] == ["", "Two", "Three"]
+    assert {5, 6, 7} <= code and not code & {3, 9, 11}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Text\n\n    ```\n    shown as it is\n\n## Next",  # indented code outside a list
+        "- a\n\n      ```\n\n## Next",  # and inside one
+        "- a\n\nText\n\n    ```\n\n## Next",  # the list has ended
+        "- use ``` here\n\n## Next",
+        "- ```make``` runs it\n\n## Next",
+    ],
+)
+def test_marks_that_open_no_code_block(text: str):
+    _, sections, code, _ = parse_with_code(text, markdown=True)
+    assert code == set()
+    assert sections[-1].heading == "Next"
+
+
+def test_a_fence_outside_a_list_is_closed_by_a_fence_with_up_to_three_spaces():
+    _, _, code, _ = parse_with_code("```\na\n    ```\nb\n   ```\nc", markdown=True)
+    assert code == {0, 1, 2, 3, 4}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "- " * 50_000 + "\nx" * 20_000,
+        "- ```\nx\n~~~\n" * 20_000,
+        "- ```a\n- ~~~~b\nx\n" * 20_000,
+        "- ~~~\nx\n\n" + "- a\n  b\n" * 30_000,
+        "\n".join(f"{number}. a" for number in range(1, 40_000)),
+    ],
+)
+def test_odd_lists_are_read_fast(text: str):
+    started = time.perf_counter()
+    parse_with_code(text, markdown=True)
+    assert time.perf_counter() - started < 5.0

@@ -29,7 +29,7 @@ from docuquery.text import tokenize
 
 # Raise this whenever the file layout, the chunker or the tokenizer changes:
 # incremental updates reuse stored chunks and terms only within one version.
-FORMAT_VERSION = 6
+FORMAT_VERSION = 7
 # Goes up when the same HTML file gives other text than before: the chunks of an
 # index with a lower number are then not reused for HTML files.
 HTML_READER = 3

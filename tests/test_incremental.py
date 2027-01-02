@@ -258,6 +258,29 @@ def test_cli_replaces_an_index_from_another_format_version(
     assert comparable(DocIndex.load(path)) == comparable(build_index(docs_dir))
 
 
+def test_an_index_of_0_8_1_is_refused_and_rebuilt_with_its_settings(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    (docs_dir / "log.jsonl").write_text('{"body": "The heron is back."}\n', encoding="utf-8")
+    path = tmp_path / "index.json"
+    fields = ["--jsonl-text-field", "body", "--jsonl-title-field", "name"]
+    main(["index", str(docs_dir), "--index", str(path), "--chunk-size", "20", "--overlap", "5", *fields])
+    expected = comparable(DocIndex.load(path))
+    as_format(path, 6)
+    capsys.readouterr()
+
+    for command in (["ask", "heron"], ["search", "heron"], ["status"]):
+        assert main([*command, "--index", str(path)]) == 2
+        err = capsys.readouterr().err
+        assert "unsupported index format 6" in err
+        assert "run 'docuquery index <dir>' to rebuild it" in err
+
+    assert main(["index", str(docs_dir), "--index", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert KEPT in out and "JSON Lines fields, as in the existing index: text body; title name" in out
+    assert comparable(DocIndex.load(path)) == expected
+
+
 @pytest.mark.parametrize("damage", [as_truncated, as_binary])
 def test_cli_replaces_a_damaged_index_only_with_force(
     docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], damage: Any
