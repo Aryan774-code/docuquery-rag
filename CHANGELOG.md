@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.8.1 - 2027-01-02
+
+The index format did not change. Run `docuquery index <dir>` once after the upgrade if the
+folder has HTML files: they are read again, and everything else is reused. Most of the
+changes are in the answers of the offline answerer; `--llm anthropic` only sees the
+difference in HTML text.
+
+### Changes you may notice
+
+- **A question is no longer the answer to itself when it is in bold or in quotes.** In a FAQ
+  with "**How do I reset my password?**" above the answer, the question came back first.
+  The same goes for a question in a link, as in a table of contents. A statement that
+  ends with a quoted question is still quoted.
+- **A table is quoted row by row.** One match in a Markdown table returned the whole table on
+  one line. Now the matching rows are returned, with the names of the columns:
+  "Plan: Plus tier | Storage: 50 GB". Rows of HTML tables and the terms of a `<dl>` are
+  separated as well.
+- **One warning for a Windows junction that leads outside the folder.** It gave a warning
+  for every document there, after listing the whole folder. An outside folder without
+  any documents now gives the warning and exit code 3 too.
+
+### Fixed
+
+- **A year at the start of a line is not a list number.** "after the flood of" with "1987. It
+  was rebuilt" on the next line was quoted as "after the flood of", without the year. In a
+  paragraph only the number 1 starts a list, and only the next number goes on with it.
+- **A sentence in a block quote may go on to the next line.** Each line with a `>` was quoted
+  as a sentence of its own, and an empty `>` line ended up in the text.
+- **Buttons and other form fields end a word in HTML.** "Save" and "Cancel" on two buttons were
+  indexed as "SaveCancel" and not found.
+
+### Security
+
+- **An error message could show part of the embeddings key.** If a server repeats the key in
+  an error, it is replaced by `***`. The message was cut to 300 characters first, so a key
+  at that place lost its end, was not recognised and was printed in part. The key is
+  replaced first now, and one that is cut off at the end of what is read is left out.
+
 ## 0.8.0 - 2027-01-02
 
 **The index has to be rebuilt.** Run `docuquery index <dir>` once after the
