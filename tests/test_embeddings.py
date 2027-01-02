@@ -159,6 +159,29 @@ def test_http_errors_name_the_server_and_never_the_key():
     assert "\n" not in message
 
 
+@pytest.mark.parametrize("padding", [0, 240, 255, 265, 290, 299, 300])
+def test_a_key_at_the_edge_of_what_an_error_shows_is_not_cut_in_half(padding: int):
+    """The reply was cut to 300 characters first, and half a key was not recognised."""
+    with EmbeddingsStub() as stub:
+        stub.status = 401
+        stub.reply = ("x" * padding + KEY + " is not known").encode()
+        with pytest.raises(EmbeddingError) as error:
+            HttpEmbedder(stub.url, "m", api_key=KEY).embed(["one"])
+    shown = str(error.value).partition("answered HTTP 401: ")[2]
+    assert shown == ("x" * padding + "*** is not known")[:300].strip()
+
+
+@pytest.mark.parametrize("left", range(1, len(KEY)))
+def test_a_key_at_the_end_of_what_is_read_is_left_out(left: int):
+    """Only 2000 bytes are read. White space is collapsed, so the last of them can be shown."""
+    with EmbeddingsStub() as stub:
+        stub.status = 401
+        stub.reply = ("bad token" + " " * (1991 - left) + KEY).encode()
+        with pytest.raises(EmbeddingError) as error:
+            HttpEmbedder(stub.url, "m", api_key=KEY).embed(["one"])
+    assert str(error.value).endswith("answered HTTP 401: bad token")
+
+
 def test_an_unreachable_server_is_an_embedding_error():
     url = closed_port_url()
     with pytest.raises(EmbeddingError, match="could not be reached"):

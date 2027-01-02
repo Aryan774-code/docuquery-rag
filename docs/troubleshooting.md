@@ -56,7 +56,7 @@ mistyped `--index`. If the file really is an old index that got damaged
 
 The index was written by another version of docuquery. Stored chunks are only
 valid for the version that made them, so build the index again:
-`docuquery index <dir>`. Version 0.8.0 uses format 6, version 0.7.0 format 5 and
+`docuquery index <dir>`. Versions 0.8.0 and 0.8.1 use format 6, version 0.7.0 format 5 and
 versions 0.3.0 to 0.6.0 format 4; an older index is rebuilt automatically the first
 time you run `index`, with the chunk settings and the JSON Lines fields it had. If you use `--hybrid`, give `--embedder`
 in that run as well. Vectors of text that did not change are reused.
@@ -138,7 +138,8 @@ export it as text.
 
 ## "warning: skipped ...: it resolves to a file outside the document folder"
 
-A symbolic link or a Windows junction in the folder points outside it. What it
+A symbolic link in the folder points outside it. For a Windows junction the warning
+says `a folder outside`, once for the whole folder. What the link
 leads to is never read. Copy the file into the folder if you want it indexed.
 
 ## "warning: skipped ...: it cannot be read" or "the folder cannot be listed"

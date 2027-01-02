@@ -201,6 +201,74 @@ def test_extractive_rejects_non_positive_sentence_count():
 # --- AnthropicClient (stub only) -------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "**How do I reset my password?**",
+        "*How do I reset my password?*",
+        "__How do I reset my password?__",
+        '"How do I reset my password?"',
+        "\u201cHow do I reset my password?\u201d",
+        '**"How do I reset my password?"**',
+        "(How do I reset my password?)",
+        "- **Q: How do I reset my password?**",
+        "- [How do I reset my password?](#reset)",
+    ],
+)
+def test_extractive_does_not_answer_with_a_question_in_emphasis_or_quotes(question: str):
+    text = f"{question}\n\nA reset link is sent by mail to you."
+    assert ExtractiveClient().answer("How do I reset my password?", [retrieved(text)]) == (
+        "A reset link is sent by mail to you. [1]"
+    )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        'The sign at the door says "Who goes there?"',
+        "Bring a coat to the door (who knows?)",
+        "Find files about the door with `door?`",
+    ],
+)
+def test_a_statement_that_ends_with_a_question_mark_in_it_is_quoted(statement: str):
+    answer = ExtractiveClient().answer("What is at the door?", [retrieved(statement)])
+    assert answer == f"{statement} [1]"
+
+
+def test_extractive_quotes_rows_of_a_table_and_not_the_whole_table():
+    table = "| Plan | Storage |\n| --- | --- |\n| Basic tier | 5 GB |\n| Plus tier | 50 GB |"
+    client = ExtractiveClient(max_sentences=1)
+    question = "How much storage has the Plus tier?"
+    assert client.answer(question, [retrieved(table)]) == "Plan: Plus tier | Storage: 50 GB [1]"
+
+
+@pytest.mark.parametrize(
+    ("page", "answer"),
+    [
+        (
+            "<table>\n<tr><td>Basic tier</td><td>5 GB of storage</td></tr>\n"
+            "<tr><td>Plus tier</td><td>50 GB of storage</td></tr>\n</table>",
+            "Plus tier 50 GB of storage [1]",
+        ),
+        (
+            "<table>\n<tr>\n<td>Basic tier</td>\n<td>5 GB of storage</td>\n"
+            "<tr>\n<td>Plus tier</td>\n<td>50 GB\nof storage</td>\n</table>",
+            "Plus tier 50 GB of storage [1]",
+        ),
+        (
+            "<dl><dt>Basic tier</dt><dd>5 GB of storage</dd>"
+            "<dt>Plus tier</dt><dd>50 GB of storage</dd></dl>",
+            "Plus tier 50 GB of storage [1]",
+        ),
+    ],
+)
+def test_extractive_quotes_one_row_of_an_html_table(tmp_path: Path, page: str, answer: str):
+    (tmp_path / "plans.html").write_text(page, encoding="utf-8")
+    client = ExtractiveClient(max_sentences=1)
+    found = ask(build_index(tmp_path), "How much storage has the Plus tier?", client)
+    assert found.text == answer
+
+
 def test_prompt_lists_numbered_sources_then_the_question():
     prompt = build_user_prompt(
         "Why?", [retrieved("First.", rank=1), retrieved("Second.", rank=2)], marker="m4rk"

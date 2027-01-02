@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import secrets
 from collections.abc import Sequence
 from typing import Any, Protocol, runtime_checkable
@@ -49,6 +50,10 @@ SYSTEM_PROMPT = (
 
 NO_ANSWER = "No sentence in the retrieved passages matches the question."
 
+_OPENING_MARKS = tuple("\"'([\u2018\u201c\u00ab")
+_CLOSING_MARKS = "\"')]\u2019\u201d\u00bb*_"
+_LINK_TARGET_RE = re.compile(r"\]\([^()\s]*\)$")
+
 
 def system_prompt(marker: str) -> str:
     """Return :data:`SYSTEM_PROMPT` followed by the marker used in this request."""
@@ -66,6 +71,18 @@ def new_marker(*texts: str) -> str:
 def _attribute(value: str) -> str:
     """Make ``value`` safe to put between double quotes on one line of a tag."""
     return " ".join(value.split()).replace('"', "'")
+
+
+def _is_question(sentence: str) -> bool:
+    """Whether ``sentence`` is a question, also in emphasis, quotes or a link.
+
+    A quote or bracket that closes at the end but did not open at the start does
+    not make it one: 'The sign says "Who goes there?"' is a statement.
+    """
+    bare = _LINK_TARGET_RE.sub("]", sentence.strip("*_ ")).strip("*_ ")
+    if bare.startswith(_OPENING_MARKS):
+        bare = bare.rstrip(_CLOSING_MARKS)
+    return bare.endswith(("?", "\uff1f"))
 
 
 class LLMError(RuntimeError):
@@ -129,7 +146,7 @@ class ExtractiveClient:
                 heading_lines=headings,
             )
             for position, sentence in enumerate(sentences):
-                if len(sentence.split()) < self.min_words or sentence.endswith("?"):
+                if len(sentence.split()) < self.min_words or _is_question(sentence):
                     continue
                 key = sentence.lower()
                 if key in seen:

@@ -57,6 +57,11 @@ HTTP_PREFIX = "http:"
 SENTENCE_TRANSFORMERS_PREFIX = "sentence-transformers:"
 
 
+# How much of an error reply is read, and how much of it an error message shows.
+_DETAIL_BYTES = 2000
+_SHOWN_CHARACTERS = 300
+
+
 class EmbeddingError(RuntimeError):
     """Raised when an embedder cannot produce usable vectors."""
 
@@ -137,8 +142,22 @@ class HttpEmbedder:
         self._opener = urllib.request.build_opener(_NoRedirect)
 
     def _clean(self, text: object) -> str:
-        message = " ".join(str(text).split())[:300]
-        return message.replace(self._api_key, "***") if self._api_key else message
+        """Return the start of ``text`` on one line, without the API key."""
+        # The key goes first: a key that is cut in half would not be found.
+        message = str(text)
+        if self._api_key:
+            message = message.replace(self._api_key, "***")
+        return " ".join(message.split())[:_SHOWN_CHARACTERS]
+
+    def _read_detail(self, error: urllib.error.HTTPError) -> str:
+        """Read the start of an error reply, leaving out a key that is cut off at its end."""
+        raw = error.read(_DETAIL_BYTES)
+        text = raw.decode("utf-8", errors="replace")
+        if self._api_key and len(raw) == _DETAIL_BYTES:
+            for length in range(len(self._api_key) - 1, 0, -1):
+                if text.endswith(self._api_key[:length]):
+                    return text[:-length]
+        return text
 
     def _post(self, texts: Sequence[str]) -> Any:
         body = json.dumps({"model": self.model, "input": list(texts)}).encode("utf-8")
@@ -151,7 +170,7 @@ class HttpEmbedder:
                 raw = response.read()
         except urllib.error.HTTPError as exc:
             with exc:
-                detail = exc.read(2000).decode("utf-8", errors="replace")
+                detail = self._read_detail(exc)
             raise EmbeddingError(
                 f"the embeddings server at {self.endpoint} answered HTTP {exc.code}: "
                 f"{self._clean(detail) or exc.reason}"

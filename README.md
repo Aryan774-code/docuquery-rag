@@ -30,7 +30,7 @@ install the file:
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
-pip install docuquery_rag-0.8.0-py3-none-any.whl
+pip install docuquery_rag-0.8.1-py3-none-any.whl
 ```
 
 Do not run `pip install docuquery-rag`. The project is not published on PyPI,
@@ -193,7 +193,7 @@ The repository has a test set for it: 20 documents in `examples/handbook` and
 - **The data is synthetic and was written alongside the tool, by the same
   author.** It shows where lexical retrieval works and where it does not; it is
   not an independent benchmark. No change was made to the tool to improve these
-  numbers. They are for the default BM25 search and are the same in 0.8.0 as
+  numbers. They are for the default BM25 search and are the same in 0.8.1 as
   in 0.3.0; a test fails if one of them moves.
 
 [docs/evaluation.md](docs/evaluation.md) has the full run, the questions that
@@ -275,8 +275,8 @@ The checks that run in CI are listed in [CONTRIBUTING.md](CONTRIBUTING.md).
 - Sentences are found by punctuation, with a short list of English
   abbreviations. An unusual abbreviation can be taken for the end of a sentence.
 - Only the Markdown that affects chunking is recognised, not the full syntax.
-  Long code blocks and tables are split between lines, so a later chunk can
-  miss the opening fence or the table header.
+  Long code blocks and tables are split between lines. A table row that is quoted
+  from a later chunk comes without the names of its columns.
 - Words are separated by spaces. Text in languages written without spaces, such
   as Chinese or Japanese, is neither chunked nor searched usefully.
 - The extractive client quotes sentences; it does not reason, combine facts or

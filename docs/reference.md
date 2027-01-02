@@ -1,6 +1,6 @@
 # Reference
 
-Every command, option, setting and exit code of docuquery 0.8.0, followed by
+Every command, option, setting and exit code of docuquery 0.8.1, followed by
 the rules for chunks, terms and scores. The JSON output and the exit codes are
 a contract for other programs; [integration.md](integration.md) has every key. A test fails when a command line
 option exists that this page does not mention.
@@ -56,7 +56,8 @@ stored chunks, new and changed files are chunked, deleted files are dropped.
   twice and there is no loop. A junction is followed if nothing else leads to its
   target, for example a hidden folder in `directory`.
 - A file that cannot be read, a folder that cannot be listed, or a link or junction
-  that leads outside `directory`, is left out with a warning. What an existing
+  that leads outside `directory`, is left out with a warning. A junction to a folder
+  outside gets one warning, and that folder is not listed. What an existing
   index held of it is dropped. A file that is not valid UTF-8 is
   indexed with the invalid bytes replaced, also with a warning; an HTML file is
   first tried in the character set it declares. An HTML file without visible
@@ -345,9 +346,23 @@ share of distinct question terms it contains, plus a small bonus for coming
 from a higher-ranked chunk. The best three are returned verbatim, each tagged
 with the number of its source. Headings (in every format that has them; a `.txt`
 file has none), sentences shorter than four words,
-sentences that are themselves questions, and lines of code or front matter in
+sentences that are themselves questions (also in bold, in quotes or as a link), and
+lines of code or front matter in
 Markdown files are never returned. If nothing else matches, the answer is "No
 sentence in the retrieved passages matches the question."
+
+What counts as one sentence besides prose:
+
+- **A list item.** Inside a paragraph a number starts an item only if it is 1 or goes on
+  a list, as in Markdown. In "the flood of" and "1987. It was" on the next line, 1987 is
+  a year. A line that starts with `- ` is always an item, also if the dash was a pause.
+- **A row of a table.** It is quoted whole, on one line. If the header of a Markdown table
+  is in the same chunk, each cell gets the name of its column, which is the one change to
+  the words of a document: `Plan: Plus tier | Storage: 50 GB`. Names count for the match.
+  The header is not returned. In HTML a row is quoted without names and pipes, and a term
+  of a `<dl>` together with its description. Simple tables of reStructuredText (columns
+  under `=====`) are read as prose.
+- **Lines of a block quote** belong together until an empty line, with or without `>`.
 
 ### The index file
 
