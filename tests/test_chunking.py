@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from docuquery.chunking import Chunk, chunk_text, iter_documents
+from docuquery.text import split_sentences
 
 
 def words(count: int) -> str:
@@ -106,3 +107,49 @@ def test_chunks_still_end_between_list_items():
     chunks = chunk_text(text, "list.txt", chunk_size=15, overlap=0)
     assert len(chunks) > 2
     assert all(chunk.text.split()[0].rstrip(".").isdigit() for chunk in chunks[1:])
+
+
+QUOTED = (
+    "> The village hall is old. The hall has been open to the\n"
+    "> public since\n"
+    "> 1998. It seats two hundred people.\n"
+    "The yearly fee for all\n"
+    "> members is\n"
+    "> 20. Pay it at the desk."
+)
+QUOTED_SENTENCES = [
+    "The village hall is old.",
+    "The hall has been open to the public since 1998.",
+    "It seats two hundred people.",
+    "The yearly fee for all members is 20.",
+    "Pay it at the desk.",
+]
+
+
+@pytest.mark.parametrize("source", ["hall.md", "hall.txt"])
+@pytest.mark.parametrize("overlap", [0, 8])
+@pytest.mark.parametrize("mark", ["> ", ">", "> > "])
+def test_sentences_of_a_block_quote_survive_every_cut(source: str, overlap: int, mark: str):
+    """A chunk that begins in a quoted line lost the rest of its first sentence."""
+    text = QUOTED.replace("> ", mark)
+    for size in range(18, 50):
+        found: list[str] = []
+        for chunk in chunk_text(text, source, chunk_size=size, overlap=overlap):
+            found += split_sentences(
+                chunk.text,
+                code_fences=source.endswith(".md"),
+                code_lines=chunk.code_lines,
+                quote_depth=chunk.quote_depth,
+            )
+        assert set(found) == set(QUOTED_SENTENCES)
+
+
+def test_quote_depth_counts_the_marks_that_a_chunk_does_not_show():
+    text = "Before it. He wrote this.\n\n> > One two. Three four\n> > five.\nSix seven.\n\nAfter it."
+    chunks = chunk_text(text, "a.md", chunk_size=5, overlap=0)
+    assert [(chunk.text, chunk.quote_depth) for chunk in chunks] == [
+        ("Before it. He wrote this.", 0),
+        ("> > One two.", 0),
+        ("Three four\n> > five.", 2),
+        ("Six seven.\n\nAfter it.", 2),
+    ]

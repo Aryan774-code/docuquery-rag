@@ -33,6 +33,9 @@ FORMAT_VERSION = 7
 # Goes up when the same HTML file gives other text than before: the chunks of an
 # index with a lower number are then not reused for HTML files.
 HTML_READER = 3
+# The same for block quotes: the chunks of an index with a lower number do not say
+# whether they begin in the middle of a quoted line.
+QUOTE_READER = 1
 NO_HTML_TEXT = (
     "no visible text was found in it; text that is hidden, or that a script puts "
     "on the page, is not read"
@@ -112,7 +115,8 @@ class DocIndex:
 
     ``sources`` lists the files that produced chunks. ``files`` maps every file
     that was read, including empty ones, to the SHA-256 of its bytes.
-    ``html_reader`` is the version of the HTML reader that made the chunks.
+    ``html_reader`` is the version of the HTML reader that made the chunks, and
+    ``quote_reader`` that of the code that follows block quotes.
     """
 
     chunks: list[Chunk]
@@ -125,6 +129,7 @@ class DocIndex:
     files: dict[str, str] = field(default_factory=dict)
     jsonl_fields: JsonlFields = field(default_factory=JsonlFields)
     html_reader: int = HTML_READER
+    quote_reader: int = QUOTE_READER
 
     def search(
         self,
@@ -171,6 +176,7 @@ class DocIndex:
             "jsonl_text_fields": list(self.jsonl_fields.text),
             "jsonl_title_field": self.jsonl_fields.title,
             "html_reader": self.html_reader,
+            "quote_reader": self.quote_reader,
             "chunks": [chunk.to_dict() for chunk in self.chunks],
             "bm25": self.bm25.to_dict(),
         }
@@ -201,6 +207,7 @@ class DocIndex:
                 files={str(name): str(digest) for name, digest in data["files"].items()},
                 jsonl_fields=_stored_jsonl_fields(data),
                 html_reader=int(data.get("html_reader", 1)),  # up to 0.5.1 there was none
+                quote_reader=int(data.get("quote_reader", 0)),  # up to 0.9.0 there was none
             )
             validate_chunk_settings(index.chunk_size, index.overlap)
         except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as exc:
@@ -440,7 +447,8 @@ def update_index(
     out, they are those of ``previous``, or the defaults without one. If
     ``previous`` was built with other fields, the ``.jsonl`` files are chunked
     again although they did not change; all other files are still reused. The
-    same goes for HTML files that an older version of the reader read.
+    same goes for HTML files that an older version of the reader read, and for
+    files with a ``>`` in an index that does not say where block quotes are cut.
     """
     validate_chunk_settings(chunk_size, overlap)
     if jsonl_fields is None:
@@ -452,6 +460,7 @@ def update_index(
     old_files: dict[str, str] = {}
     other_fields = previous is not None and previous.jsonl_fields != jsonl_fields
     other_reader = previous is not None and previous.html_reader != HTML_READER
+    other_quotes = previous is not None and previous.quote_reader != QUOTE_READER
     if previous is not None:
         old_files = previous.files
         for chunk, counts in zip(previous.chunks, previous.bm25.term_counts()):
@@ -476,7 +485,10 @@ def update_index(
 
         same_file = old_files.get(source) == digest
         reuse = same_file and not (
-            (other_fields and is_jsonl(source)) or (other_reader and is_html(source))
+            (other_fields and is_jsonl(source))
+            or (other_reader and is_html(source))
+            # A JSON string can hold the ">" of a quote as an escape.
+            or (other_quotes and (">" in text or is_jsonl(source)))
         )
         document = load_document(text, source, jsonl_fields, parse=not reuse)
         update.skipped.extend((source, reason) for reason in document.left_out)

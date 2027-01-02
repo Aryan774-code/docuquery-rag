@@ -194,6 +194,7 @@ def split_sentences(
     code_fences: bool = True,
     code_lines: Iterable[tuple[int, int]] | None = None,
     heading_lines: Iterable[tuple[int, int]] = (),
+    quote_depth: int = 0,
 ) -> list[str]:
     """Split ``text`` into cleaned sentences.
 
@@ -224,6 +225,8 @@ def split_sentences(
     chunk). The fences in the text are then not looked at.
 
     The lines in ``heading_lines``, given in the same way, are left out as well.
+    ``quote_depth`` is the number of ``>`` that the first line has in the document but
+    not in ``text``, because the piece begins behind them.
     """
     lines = text.split("\n")
     if code_lines is not None and code_fences:
@@ -243,9 +246,9 @@ def split_sentences(
     header: list[str] = []  # of the table that is being read
     numbers = ListNumbers()
     markup = _LEADING_MARKUP_RE  # what to remove from the start of the sentence
-    in_block = False  # the line before belongs to the same paragraph or item
+    in_block = quote_depth > 0  # the line before belongs to the same paragraph or item
     in_table = False
-    depth = 0  # of the block quote
+    depth = quote_depth  # of the block quote
     quoted_code = False
 
     def flush() -> None:
@@ -259,14 +262,16 @@ def split_sentences(
 
     for number, (line, skipped) in enumerate(zip(lines, left_out)):
         quote = None if skipped else QUOTE_RE.match(line)
-        if quote and not code_fences and is_comparison(lines, number):
+        in_quote = in_block and depth > 0
+        if quote and not code_fences and not in_quote and is_comparison(lines, number):
             quote = None
         if quote:
             line = line[quote.end() :]
-            if quote[0].count(">") > depth:
+            marks = quote[0].count(">") + (quote_depth if number == 0 else 0)
+            if marks > depth:
                 flush()
                 in_block = in_table = False
-            depth = quote[0].count(">")
+            depth = marks
         elif quoted_code or not in_block:
             depth, quoted_code = 0, False
         if quote and code_fences and FENCE_RE.match(line):

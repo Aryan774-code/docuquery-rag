@@ -347,3 +347,21 @@ def test_more_than_a_number_is_no_quote_in_plain_text(text: str, sentences: list
 
 def test_a_line_with_a_greater_than_sign_is_a_quote_in_markdown():
     assert split_sentences("The reading is\n> 39 degrees") == ["The reading is", "39 degrees"]
+
+
+@pytest.mark.parametrize(
+    ("text", "depth", "sentences"),
+    [
+        ("The hall is open since\n> 1998. It has a\n> kitchen.", 1,
+         ["The hall is open since 1998.", "It has a kitchen."]),
+        ("It has a\n> > kitchen.", 2, ["It has a kitchen."]),
+        ("> It has a\n> > kitchen.", 1, ["It has a kitchen."]),  # behind the first of two marks
+        ("It has a\nkitchen and\n> a stage.", 1, ["It has a kitchen and a stage."]),
+        ("It has a\n> > kitchen.", 1, ["It has a", "kitchen."]),  # a quote in the quote
+        ("It is so.\n\n> Another quote.", 1, ["It is so.", "Another quote."]),
+        ("It has a\n> kitchen.", 0, ["It has a", "kitchen."]),  # a paragraph, then a quote
+    ],
+)
+@pytest.mark.parametrize("markdown", [True, False])
+def test_a_piece_that_begins_in_a_quoted_line(text, depth, sentences, markdown):
+    assert split_sentences(text, code_fences=markdown, quote_depth=depth) == sentences

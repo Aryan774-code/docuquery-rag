@@ -59,7 +59,9 @@ class Section:
     All positions are indexes into the document's word list. ``body`` is the
     first word after the heading. ``paragraphs`` and ``sentences`` hold, in
     ascending order, the positions where a new paragraph or sentence starts;
-    every paragraph start is also a sentence start.
+    every paragraph start is also a sentence start. ``quotes`` maps the 1-based
+    number of each line in a block quote to how deep it is in there, also of a line
+    that goes on with the quote without a ``>`` of its own.
     """
 
     start: int
@@ -68,6 +70,7 @@ class Section:
     end: int = 0
     paragraphs: list[int] = field(default_factory=list)
     sentences: list[int] = field(default_factory=list)
+    quotes: dict[int, int] = field(default_factory=dict)
 
 
 class ListNumbers:
@@ -361,6 +364,8 @@ def parse_with_code(
         deeper = quote is not None and quote[0].count(">") > depth
         if quote or not in_paragraph:
             depth = quote[0].count(">") if quote else 0
+        if depth and not in_code:
+            section.quotes[number + 1] = depth
         in_paragraph = in_paragraph and not deeper
         numbered = not in_code and numbers.starts_item(content, in_paragraph=in_paragraph)
         new_sentence = after_blank or first == section.body

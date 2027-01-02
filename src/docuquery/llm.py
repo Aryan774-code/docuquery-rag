@@ -144,6 +144,7 @@ class ExtractiveClient:
                 code_fences=markdown,
                 code_lines=context.chunk.code_lines,
                 heading_lines=headings,
+                quote_depth=context.chunk.quote_depth,
             )
             for position, sentence in enumerate(sentences):
                 if len(sentence.split()) < self.min_words or _is_question(sentence):
