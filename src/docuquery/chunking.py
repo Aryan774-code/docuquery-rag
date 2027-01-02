@@ -285,7 +285,9 @@ def _is_junction(entry: os.DirEntry[str]) -> bool:
     )
 
 
-def _entries(root: Path, on_error: Callable[[Path, OSError], None]) -> Iterator[Path]:
+def _entries(
+    root: Path, on_error: Callable[[Path, OSError], None], on_outside: Callable[[Path], None]
+) -> Iterator[Path]:
     """Yield everything under ``root`` that is not hidden, in no particular order.
 
     Symbolic links to folders are not followed. A junction, the other kind of
@@ -293,8 +295,10 @@ def _entries(root: Path, on_error: Callable[[Path, OSError], None]) -> Iterator[
     reached in another way, so no folder is visited twice and a junction to a
     folder above it is not a loop. Ordinary folders go first, then junctions in
     the order of their paths. ``on_error`` is called for each folder that cannot
-    be listed; nothing of it is yielded.
+    be listed, and ``on_outside`` for each junction that leads out of ``root``;
+    nothing of them is yielded.
     """
+    real_root = Path(os.path.realpath(root))
     # Each folder with its real path, which a folder in it can be told from
     # without asking the system again.
     pending = [(root, os.path.realpath(root))]
@@ -307,6 +311,9 @@ def _entries(root: Path, on_error: Callable[[Path, OSError], None]) -> Iterator[
             junctions.sort(reverse=True)
             folder = junctions.pop()
             real = os.path.realpath(folder)
+            if not Path(real).is_relative_to(real_root):
+                on_outside(folder)
+                continue
         if os.path.normcase(real) in visited:
             continue
         visited.add(os.path.normcase(real))
@@ -342,7 +349,8 @@ def iter_files(
     folder that Windows junctions make reachable by several paths is visited
     once, under its own path if that is one of them.
     A link that leads anywhere else is not yielded; ``on_skip`` is called with
-    its relative path and the reason instead. The same goes for a folder that
+    its relative path and the reason instead, once for a junction to a folder,
+    which is not looked into. The same goes for a folder that
     cannot be listed (``.`` is ``root`` itself) and for a file in a folder that
     may be listed but not entered.
 
@@ -360,7 +368,10 @@ def iter_files(
     def skip_folder(folder: Path, error: OSError) -> None:
         skip(folder, f"the folder cannot be listed ({error.strerror or type(error).__name__})")
 
-    for path in sorted(_entries(root, skip_folder)):
+    def skip_outside(junction: Path) -> None:
+        skip(junction, "it resolves to a folder outside the document folder")
+
+    for path in sorted(_entries(root, skip_folder, skip_outside)):
         if path.suffix.lower() not in extensions:
             continue
         try:

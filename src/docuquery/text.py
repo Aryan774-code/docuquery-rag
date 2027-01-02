@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from docuquery.structure import FENCE_RE, ends_sentence
 
@@ -22,7 +22,18 @@ _NEGATED_RE = re.compile(rf"(?<![^\W_])({'|'.join(_NEGATED)})['\u2019]t(?![^\W_]
 _CONTRACTION_END_RE = re.compile(
     r"(?<=[^\W\d_])(?:n['\u2019]t|['\u2019](?:d|ll|m|re|ve))(?![^\W_])"
 )
-_ITEM_START_RE = re.compile(r"^\s*(?:[-*+>]|\d+[.)])\s")
+_BULLET_RE = re.compile(r"^\s*[-*+]\s")
+_NUMBERED_RE = re.compile(r"^\s*(\d{1,9})[.)]\s")
+_QUOTE_RE = re.compile(r"^\s*+(?:>\s*+)++")
+# A table row stands between two "|". Below the header of a Markdown table is a line
+# such as "| --- | :-: |", whose outer pipes may be missing. The lines "+---+" and
+# "+===+", the second one below the header, belong to reStructuredText.
+_ROW_RE = re.compile(r"^\s*+\|.*\|\s*$")
+_BELOW_HEADER_RE = re.compile(
+    r"^\s*+(?:(?=[^|]*+\|)(?=[^-]*+-)\|?(?:\s*+:?-++:?\s*+\|)*+(?:\s*+:?-++:?\s*+)?+|\+(?:=++\+)++\s*+)$"
+)
+_GRID_RULE_RE = re.compile(r"^\s*+\+(?:[-=]++\+)++\s*$")
+_CELL_END_RE = re.compile(r"(?<!\\)\|")
 _HEADING_LINE_RE = re.compile(r"^ {0,3}#{1,6}[ \t].*$")
 _RULE_LINE_RE = re.compile(r"^ {0,3}(?:=+|-{2,}|\*{3,}|_{3,})[ \t]*$")
 _LEADING_MARKUP_RE = re.compile(r"^\s*(?:>\s*|(?:[-*+]|#{1,6}|\d+[.)])(?:\s+|$))+")
@@ -159,6 +170,28 @@ def _fence_states(lines: list[str]) -> list[bool]:
     return states
 
 
+def _is_rule(line: str) -> bool:
+    """Whether ``line`` only draws a line, across the page or between table rows."""
+    return bool(_RULE_LINE_RE.match(line) or _GRID_RULE_RE.match(line))
+
+
+def _cells(row: str) -> list[str]:
+    """Return the cells of a table row, without the pipes around them."""
+    row = row.strip().removeprefix("|")
+    cells = [cell.strip() for cell in _CELL_END_RE.split(row)]
+    return cells[:-1] if len(cells) > 1 and not cells[-1] else cells
+
+
+def _quote_row(cells: Sequence[str], header: Sequence[str]) -> str:
+    """Write a table row on one line, with the name of its column before each cell."""
+    named = []
+    for number, cell in enumerate(cells):
+        name = header[number].rstrip(":") if number < len(header) else ""
+        if cell:
+            named.append(f"{name}: {cell}" if name else cell)
+    return " | ".join(named)
+
+
 def split_sentences(
     text: str,
     *,
@@ -173,6 +206,16 @@ def split_sentences(
     chunker uses (:func:`docuquery.structure.ends_sentence`), so "Dr.", "e.g."
     and initials do not end a sentence. Leading Markdown markers are removed,
     horizontal rules are dropped and whitespace is collapsed.
+
+    As in Markdown, a line that starts with a number is a list item inside a
+    paragraph only if the number is 1 or the next one of a list, so the year in
+    "the flood of" and "1987. It" on the next line is text. The lines of a block
+    quote are read as a text of their own, so a sentence may go on from one to
+    the next.
+
+    Every row of a table is one sentence, whatever is in it. If the header of a
+    Markdown table is in ``text`` too, it is not returned itself, but each cell gets
+    the name of its column: "Plan: Plus | Storage: 50 GB".
 
     With ``code_fences`` true, fenced code blocks are left out entirely: a line
     of code is not a sentence. Pass false for plain text sources.
@@ -200,6 +243,12 @@ def split_sentences(
             left_out[number] = True
     sentences: list[str] = []
     current: list[str] = []
+    header: list[str] = []  # of the table that is being read
+    next_numbers: set[int] = set()  # that go on a numbered list
+    in_block = False  # the line before belongs to the same paragraph or item
+    in_table = False
+    depth = 0  # of the block quote
+    quoted_code = False
 
     def flush() -> None:
         cleaned = _LEADING_MARKUP_RE.sub("", " ".join(current))
@@ -208,20 +257,65 @@ def split_sentences(
             sentences.append(cleaned)
         current.clear()
 
-    for line, skipped in zip(lines, left_out):
-        if skipped or not line.strip() or _RULE_LINE_RE.match(line):
+    for number, (line, skipped) in enumerate(zip(lines, left_out)):
+        quote = None if skipped else _QUOTE_RE.match(line)
+        if quote:
+            line = line[quote.end() :]
+            if quote[0].count(">") > depth:
+                flush()
+                in_block = in_table = False
+            depth = quote[0].count(">")
+        elif quoted_code or not in_block:
+            depth, quoted_code = 0, False
+        if quote and code_fences and FENCE_RE.match(line):
+            quoted_code = not quoted_code
+            skipped = True
+        if skipped or quoted_code or not line.strip() or _is_rule(line):
             flush()
+            in_block = False
+            in_table = in_table and bool(_GRID_RULE_RE.match(line))
             continue
         if _HEADING_LINE_RE.match(line):
             flush()
             current.append(line)
             flush()
+            in_block = in_table = False
+            next_numbers.clear()
             continue
-        if _ITEM_START_RE.match(line):
+        below = lines[number + 1] if number + 1 < len(lines) else ""
+        below = _QUOTE_RE.sub("", below) if quote else below
+        if _BELOW_HEADER_RE.match(below) and "|" in line and not _BELOW_HEADER_RE.match(line):
             flush()
+            header, in_table, in_block = _cells(line), True, False
+            continue
+        if _BELOW_HEADER_RE.match(line):
+            flush()
+            header = header if in_table else []
+            in_table, in_block = True, False
+            continue
+        if _ROW_RE.match(line) or (in_table and "|" in line):
+            flush()
+            if not in_table:
+                header, in_table = [], True
+            row = _WHITESPACE_RE.sub(" ", _quote_row(_cells(line), header))
+            if row:
+                sentences.append(row)
+            in_block = False
+            continue
+        in_table = False
+        numbered = _NUMBERED_RE.match(line)
+        if numbered and in_block and int(numbered[1]) not in {1, *next_numbers}:
+            numbered = None
+        if numbered or _BULLET_RE.match(line):
+            flush()
+        elif not in_block and not line[0].isspace():
+            next_numbers.clear()
+        if numbered:
+            next_numbers.add(int(numbered[1]) + 1)
+        in_block = True
         for position, word in enumerate(line.split()):
             current.append(word)
-            if ends_sentence(word, first_on_line=position == 0):
+            if ends_sentence(word, first_on_line=position == 0 and numbered is not None):
                 flush()
     flush()
     return sentences

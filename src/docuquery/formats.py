@@ -147,7 +147,11 @@ _PARAGRAPH_ELEMENTS = frozenset(
     "search section summary table tbody tfoot thead ul".split()
 )
 _LINE_ELEMENTS = frozenset({"br", "dd", "dt", "li", "option", "tr"})
-_CELL_ELEMENTS = frozenset({"td", "th"})
+# These also start a paragraph. A line may end anywhere in the file, so only an empty
+# line shows where the next row of a table, or the next term of a list, begins.
+_ROW_ELEMENTS = frozenset({"dt", "tr"})
+# A word never runs on across the edge of these.
+_SPACED_ELEMENTS = frozenset({"button", "select", "td", "textarea", "th"})
 _HEADING_ELEMENTS = {f"h{level}": level for level in range(1, 7)}
 
 
@@ -205,7 +209,7 @@ class _HTMLReader(HTMLParser):
 
     def _pass_hidden(self, tag: str) -> None:
         """End the line or paragraph where a hidden element was left out."""
-        breaks = tag in _PARAGRAPH_ELEMENTS or tag in _LINE_ELEMENTS or tag in _CELL_ELEMENTS
+        breaks = tag in _PARAGRAPH_ELEMENTS or tag in _LINE_ELEMENTS or tag in _SPACED_ELEMENTS
         if tag in _HEADING_ELEMENTS:
             self._end_heading()
         if self._heading is not None:
@@ -214,7 +218,7 @@ class _HTMLReader(HTMLParser):
             self._flush(paragraph=True)
         elif tag in _LINE_ELEMENTS:
             self._flush(paragraph=False)
-        elif tag in _CELL_ELEMENTS:
+        elif tag in _SPACED_ELEMENTS:
             self._buffer.append(" ")
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -231,7 +235,7 @@ class _HTMLReader(HTMLParser):
         if tag in _SKIPPED_ELEMENTS:
             self._skip, self._skip_depth = tag, 1
             return
-        breaks = tag in _PARAGRAPH_ELEMENTS or tag in _LINE_ELEMENTS or tag in _CELL_ELEMENTS
+        breaks = tag in _PARAGRAPH_ELEMENTS or tag in _LINE_ELEMENTS or tag in _SPACED_ELEMENTS
         if tag == "title" and self._title is None and self._heading is None:
             if self.title:  # only the first title counts
                 self._skip, self._skip_depth = tag, 1
@@ -262,10 +266,10 @@ class _HTMLReader(HTMLParser):
             self._flush(paragraph=True)
             self._pre += tag == "pre"
         elif tag in _LINE_ELEMENTS:
-            self._flush(paragraph=False)
+            self._flush(paragraph=tag in _ROW_ELEMENTS)
             if tag == "li":
                 self._prefix = "- "
-        elif tag in _CELL_ELEMENTS:
+        elif tag in _SPACED_ELEMENTS:
             self._buffer.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
@@ -294,9 +298,11 @@ class _HTMLReader(HTMLParser):
             if tag == "pre" and self._pre:
                 self._pre -= 1
         elif tag in _LINE_ELEMENTS:
-            self._flush(paragraph=False)
+            self._flush(paragraph=tag == "tr")
             if tag == "li":
                 self._prefix = ""
+        elif tag in _SPACED_ELEMENTS:
+            self._buffer.append(" ")
 
     def handle_data(self, data: str) -> None:
         if self._skip:
@@ -337,8 +343,8 @@ def html_parts(text: str) -> list[Part]:
     dropped, and so is an element with the ``hidden`` attribute or an inline
     ``display: none``. ``<h1>`` to ``<h6>`` start a new part and give it its heading
     path, such as ``Guide > Install``. The ``<title>`` is the heading of text
-    that stands above the first heading. Block elements end a paragraph, list
-    items and table rows a line, and line breaks of the file are kept, so a
+    that stands above the first heading. Block elements, table rows and
+    definition terms begin a paragraph, list items a line, and line breaks of the file are kept, so a
     part's lines are lines of the file.
 
     Broken markup never raises: the parser reads what it can, like a browser.

@@ -31,7 +31,7 @@ from docuquery.text import tokenize
 FORMAT_VERSION = 6
 # Goes up when the same HTML file gives other text than before: the chunks of an
 # index with a lower number are then not reused for HTML files.
-HTML_READER = 2
+HTML_READER = 3
 NO_HTML_TEXT = (
     "no visible text was found in it; text that is hidden, or that a script puts "
     "on the page, is not read"
