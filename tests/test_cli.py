@@ -2,6 +2,7 @@ import io
 import json
 import os
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -364,6 +365,109 @@ def test_links_out_of_the_document_folder_are_skipped_with_a_warning(
 
     assert main(["status", str(docs_dir), "--index", str(path)]) == 0
     assert "skipped leak.md" in capsys.readouterr().err
+
+
+@pytest.fixture
+def junction() -> Iterator[Callable[[Path, Path], None]]:
+    """Make Windows junctions, which need no special right, unlike symbolic links."""
+    made: list[Path] = []
+
+    def make(link: Path, target: Path) -> None:
+        if os.name != "nt":
+            pytest.skip("only Windows has junctions")
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+        made.append(link)
+
+    yield make
+    for link in made:  # pytest cannot clear a folder with junctions in it
+        os.rmdir(link)
+
+
+def _index_and_status(
+    docs_dir: Path, path: Path, capsys: pytest.CaptureFixture[str]
+) -> tuple[int, set[str], str]:
+    """Index the folder; returns the exit code, the indexed files and the warnings."""
+    capsys.readouterr()
+    code = main(["index", str(docs_dir), "--index", str(path)])
+    err = capsys.readouterr().err
+    assert main(["status", str(docs_dir), "--index", str(path)]) == 0
+    capsys.readouterr()
+    return code, set(DocIndex.load(path).files), err
+
+
+PLAIN = {"garden.md", "kitchen/bread.txt"}
+
+
+@pytest.mark.parametrize("link", ["again", "kitchen/up"])
+def test_a_junction_to_a_folder_above_it_is_not_a_loop(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    junction: Callable[[Path, Path], None], link: str,
+):
+    """Every file was indexed again on each round, up to the longest path Windows allows."""
+    junction(docs_dir / link, docs_dir)
+    assert _index_and_status(docs_dir, tmp_path / "i.json", capsys) == (0, PLAIN, "")
+
+
+def test_a_folder_that_a_junction_makes_reachable_twice_is_indexed_once(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    junction: Callable[[Path, Path], None],
+):
+    junction(docs_dir / "a-link", docs_dir / "kitchen")  # sorts before the folder itself
+    junction(docs_dir / "z-link", docs_dir / "kitchen")
+    assert _index_and_status(docs_dir, tmp_path / "i.json", capsys) == (0, PLAIN, "")
+
+
+def test_a_folder_that_only_junctions_lead_to_is_kept(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    junction: Callable[[Path, Path], None],
+):
+    """The target is inside the document folder, but hidden."""
+    store = docs_dir / ".store"
+    (store / "deep").mkdir(parents=True)
+    (store / "one.md").write_text("Basil likes warm soil.\n", encoding="utf-8")
+    (store / "deep" / "two.md").write_text("Chives like cool soil.\n", encoding="utf-8")
+    junction(docs_dir / "notes", store)
+    junction(docs_dir / "other", store)
+    expected = PLAIN | {"notes/one.md", "notes/deep/two.md"}
+    assert _index_and_status(docs_dir, tmp_path / "i.json", capsys) == (0, expected, "")
+
+
+def test_a_junction_out_of_the_document_folder_is_still_skipped_with_a_warning(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    junction: Callable[[Path, Path], None],
+):
+    outside = tmp_path / "private"
+    outside.mkdir()
+    (outside / "secret.md").write_text("The vault password is tomato-pie.\n", encoding="utf-8")
+    junction(docs_dir / "linked", outside)
+    code, files, err = _index_and_status(docs_dir, tmp_path / "i.json", capsys)
+    assert (code, files) == (3, PLAIN)
+    assert err.count("warning: skipped") == 1
+    assert (
+        "skipped linked/secret.md: it resolves to a file outside the document folder" in err
+    )
+
+
+def test_a_document_folder_reached_through_a_link_is_indexed(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    junction: Callable[[Path, Path], None],
+):
+    link = tmp_path / "link"
+    if os.name == "nt":
+        junction(link, docs_dir)
+    else:
+        _symlink(link, docs_dir, directory=True)
+    assert _index_and_status(link, tmp_path / "i.json", capsys) == (0, PLAIN, "")
+
+
+def test_loops_of_symbolic_links_are_not_followed(
+    docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    _symlink(docs_dir / "kitchen" / "up", docs_dir, directory=True)
+    _symlink(docs_dir / "again", docs_dir, directory=True)
+    assert _index_and_status(docs_dir, tmp_path / "i.json", capsys) == (0, PLAIN, "")
 
 
 # --- control characters ---------------------------------------------------------

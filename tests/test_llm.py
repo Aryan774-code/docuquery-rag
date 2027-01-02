@@ -6,13 +6,14 @@ in this file touches the network or the real SDK.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from docuquery.chunking import Chunk
-from docuquery.index import DocIndex, RetrievedChunk
+from docuquery.index import DocIndex, RetrievedChunk, build_index
 from docuquery.llm import (
     DEFAULT_MODEL,
     DEFAULT_TIMEOUT,
@@ -104,6 +105,79 @@ def test_extractive_skips_headings_and_short_fragments():
     contexts = [retrieved("# Rollback\n\nA rollback restores the last healthy build quickly.")]
     answer = ExtractiveClient().answer("rollback", contexts)
     assert answer == "A rollback restores the last healthy build quickly. [1]"
+
+
+TITLE = "How to cancel an order within a day"
+QUESTION = "How do I cancel an order within a day?"
+BODY = "Open the order page and press the red button."
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.md", f"# {TITLE}\n\n{BODY}\n"),
+        ("a.md", f"### {TITLE} ###\n{BODY}\n"),  # no blank line, and a closing mark
+        ("a.md", f"{TITLE}\n=====\n\n{BODY}\n"),
+        ("a.md", f"{TITLE}\n---\n{BODY}\n"),
+        ("a.md", f"# Orders\n## {TITLE}\n\n{BODY}\n"),
+        ("a.rst", f"{TITLE}\n{'=' * 40}\n\n{BODY}\n\n{TITLE}\n{'=' * 40}\n"),
+        ("a.html", f"<h1>{TITLE}</h1><p>{BODY}</p><h1>{TITLE}</h1><h1>Empty</h1>"),
+        ("a.jsonl", f'{{"title": "{TITLE}", "text": "{BODY}"}}\n'),
+    ],
+    ids=["hashes", "closed", "underline", "dashes", "nested", "rst", "html", "jsonl"],
+)
+@pytest.mark.parametrize("chunk_size", [120, 5])
+def test_extractive_never_quotes_a_heading(tmp_path: Path, name: str, text: str, chunk_size: int):
+    """A long heading looked like a sentence, and matched its own question best."""
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    index = build_index(tmp_path, chunk_size=chunk_size, overlap=0)
+    answer = ask(index, QUESTION, ExtractiveClient(), top_k=20)
+    assert TITLE not in answer.text and "cancel an order" not in answer.text
+    if chunk_size == 120:
+        assert answer.text.startswith(BODY)
+        number = int(answer.text[answer.text.index("[") + 1])
+        cited = answer.sources[number - 1].chunk
+        lines = text.splitlines()[cited.start_line - 1 : cited.end_line]
+        assert BODY in "\n".join(lines)  # the line range still holds the sentence
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.md", f"# {TITLE}\n"),
+        ("a.md", f"{TITLE}\n=====\n"),
+        ("a.rst", f"{TITLE}\n{'=' * 40}\n"),
+        ("a.html", f"<h2>{TITLE}</h2>"),
+    ],
+    ids=["hashes", "underline", "rst", "html"],
+)
+def test_extractive_has_no_answer_if_only_a_heading_matches(tmp_path: Path, name: str, text: str):
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    answer = ask(build_index(tmp_path), QUESTION, ExtractiveClient())
+    assert answer.text == NO_ANSWER
+    assert [hit.chunk.source for hit in answer.sources] == [name]  # it is still found
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("a.txt", f"# {TITLE}\n"),  # a text file has no headings
+        ("a.txt", f"{TITLE}\n=====\n"),
+        ("a.md", f"Orders\n\n{TITLE}\n"),
+        ("a.md", f"- {TITLE}\n"),
+        ("a.md", f"First line of a paragraph\n{TITLE}\n---\n"),  # a rule, not an underline
+        ("a.html", f"<h1>{TITLE}</h1><p>{TITLE}</p>"),  # a paragraph like its heading
+    ],
+    ids=["txt hash", "txt underline", "paragraph", "item", "two lines", "html paragraph"],
+)
+def test_extractive_still_quotes_lines_that_are_not_headings(tmp_path: Path, name: str, text: str):
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    assert TITLE in ask(build_index(tmp_path), QUESTION, ExtractiveClient()).text
+
+
+def test_a_chunk_put_together_by_hand_has_its_headings_found():
+    contexts = [retrieved(f"# {TITLE}\n\n{BODY}")]
+    assert ExtractiveClient().answer(QUESTION, contexts) == f"{BODY} [1]"
 
 
 def test_extractive_does_not_echo_questions_found_in_the_text():
