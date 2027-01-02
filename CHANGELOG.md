@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.9.0 - 2027-01-02
+
+**The index has to be rebuilt.** Run `docuquery index <dir>` once after the
+upgrade, with `--embedder` if you use `--hybrid`. Until then `ask`, `search`,
+`status` and `eval` stop with exit code 2 and say so. The chunk settings and the
+JSON Lines fields are kept, and vectors of text that did not change are reused.
+The index file format is now version 7, because files can be cut into other chunks.
+
+### Changes you may notice
+
+- **`index_documents()` no longer replaces any file it is pointed at.** The Python
+  function wrote the index over a document or over a `package.json`, where the
+  command refuses. Now it raises `ValueError` as well. To replace a file that is not
+  an index, for example a damaged one or an empty temporary file, pass the new
+  argument `force=True`. A document inside the folder is never replaced.
+- **A year in front of an entry is kept.** "1998. The hall opens." was quoted as "The
+  hall opens.". A number of four digits or more is no longer removed as a list number.
+
+### Fixed
+
+- **A code block in a list no longer hides the rest of a Markdown file.** If the
+  closing fence was indented further than the opening one, or the block began on the
+  line of the list item (`` - ```sh ``), everything below counted as code: its
+  headings were lost and it was never quoted. A block indented by four spaces, as
+  below `1.  Run:`, was not seen as code and was quoted as an answer. Fences are now
+  counted from the text of their list item. A block in a list that is never closed
+  ends with the list.
+- **A chunk no longer ends in front of a number that starts a line.** 0.8.1 keeps the
+  year in "open since" and "1998. It seats" on the next line, but in a longer text a
+  chunk could still end between the two, and the year was missing again.
+- **"More than" at the start of a line is not a quote in plain text.** "if the reading
+  is" with "> 39 degrees" on the next line was quoted without the temperature. In a
+  Markdown file such a line is a block quote, as before.
+
 ## 0.8.1 - 2027-01-02
 
 The index format did not change. Run `docuquery index <dir>` once after the upgrade if the

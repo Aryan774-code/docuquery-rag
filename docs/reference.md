@@ -1,6 +1,6 @@
 # Reference
 
-Every command, option, setting and exit code of docuquery 0.8.1, followed by
+Every command, option, setting and exit code of docuquery 0.9.0, followed by
 the rules for chunks, terms and scores. The JSON output and the exit codes are
 a contract for other programs; [integration.md](integration.md) has every key. A test fails when a command line
 option exists that this page does not mention.
@@ -309,6 +309,8 @@ endings are treated as `\n`, so line numbers are the same on every platform.
 - Each chunk of a `.md` file stores which of its lines are fenced code or front
   matter. This is taken from the whole document, so it is right for a chunk
   that starts in the middle of a long code block and shows no fence at all.
+- A code fence may be indented by up to three spaces, counted from the text of the list
+  item it stands in. A block in a list that is never closed ends with the list.
 
 ### Terms
 
@@ -355,7 +357,8 @@ What counts as one sentence besides prose:
 
 - **A list item.** Inside a paragraph a number starts an item only if it is 1 or goes on
   a list, as in Markdown. In "the flood of" and "1987. It was" on the next line, 1987 is
-  a year. A line that starts with `- ` is always an item, also if the dash was a pause.
+  a year and no place to end a chunk. The number of an item is not quoted, unless
+  it has four digits or more, as in "1998. The hall opens." A line that starts with `- ` is always an item, also if the dash was a pause.
 - **A row of a table.** It is quoted whole, on one line. If the header of a Markdown table
   is in the same chunk, each cell gets the name of its column, which is the one change to
   the words of a document: `Plan: Plus tier | Storage: 50 GB`. Names count for the match.
@@ -363,16 +366,18 @@ What counts as one sentence besides prose:
   of a `<dl>` together with its description. Simple tables of reStructuredText (columns
   under `=====`) are read as prose.
 - **Lines of a block quote** belong together until an empty line, with or without `>`.
+  Outside Markdown, a `>` before a number that goes on from an unfinished line, such as
+  "the reading is" and "> 39 degrees", means "more than".
 
 ### The index file
 
-One JSON file with `format_version` (6 in this version), the folder, the chunk
+One JSON file with `format_version` (7 in this version), the folder, the chunk
 settings, the time it was built, the SHA-256 of every file, the chunks and the
 BM25 postings. A file with another format version, missing fields or
 impossible values (a chunk path that leaves the folder, a negative line
-number, `k1: NaN`) is refused. Version 0.8.0 raised
-the format because words with a soft hyphen give other terms than before, and
-because each chunk now stores which of its lines are headings. The vectors of a hybrid search are a second file with its own `vectors_format`
+number, `k1: NaN`) is refused. Version 0.9.0 raised
+the format because code blocks in lists and numbers at the start of a line are read
+differently, which gives other chunks than before. The vectors of a hybrid search are a second file with its own `vectors_format`
 (1 in this version).
 
 ## Python interface
