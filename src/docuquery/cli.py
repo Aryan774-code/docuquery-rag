@@ -16,7 +16,6 @@ from docuquery import __version__
 from docuquery.chunking import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_OVERLAP,
-    SUPPORTED_EXTENSIONS,
     validate_chunk_settings,
 )
 from docuquery.api import (
@@ -52,6 +51,7 @@ from docuquery.index import (
     IndexStatus,
     IndexUpdate,
     RetrievedChunk,
+    check_index_target,
     choose_chunk_settings,
     choose_jsonl_fields,
     index_status,
@@ -480,14 +480,6 @@ def _warn_skipped(skipped: Sequence[tuple[str, str]]) -> None:
         _warn(f"skipped {source}: {reason}")
 
 
-def _is_document_path(index_path: Path, directory: Path) -> bool:
-    """Whether writing the index to ``index_path`` would put it among the documents."""
-    return (
-        index_path.suffix.lower() in SUPPORTED_EXTENSIONS
-        and directory.resolve() in index_path.resolve().parents
-    )
-
-
 def _note(args: argparse.Namespace, message: str) -> None:
     """Print a progress line: to stdout, or to stderr when stdout carries JSON."""
     print(message, file=sys.stderr if args.json else sys.stdout)
@@ -596,17 +588,10 @@ def _old_vectors(args: argparse.Namespace) -> VectorStore | None:
 
 
 def _run_index(args: argparse.Namespace) -> int:
-    if _is_document_path(args.index_path, args.directory):
-        _error(
-            f"--index {args.index_path.as_posix()} is a document path inside "
-            f"{args.directory.as_posix()}; choose a name such as index.json"
-        )
-        return 2
-    if args.index_path.is_file() and not args.force and not is_index_file(args.index_path):
-        _error(
-            f"{args.index_path.as_posix()} exists and is not a docuquery index; "
-            "choose another --index path, or pass --force to replace the file"
-        )
+    try:
+        check_index_target(args.index_path, args.directory, force=args.force)
+    except ValueError as exc:
+        _error(exc)
         return 2
     if args.embeddings_url is not None and args.embedder is None:
         _error("--embeddings-url needs --embedder, for example --embedder http:<model>")

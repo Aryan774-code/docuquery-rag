@@ -12,7 +12,15 @@ import unicodedata
 
 from collections.abc import Iterable, Sequence
 
-from docuquery.structure import FENCE_RE, ends_sentence
+from docuquery.structure import (
+    BULLET_RE,
+    FENCE_RE,
+    QUOTE_RE,
+    ListNumbers,
+    ends_sentence,
+    fenced_lines,
+    is_comparison,
+)
 
 _WORD_RE = re.compile(r"[^\W_]+")
 # What is left of a contraction, after an apostrophe that is straight or curly:
@@ -22,9 +30,6 @@ _NEGATED_RE = re.compile(rf"(?<![^\W_])({'|'.join(_NEGATED)})['\u2019]t(?![^\W_]
 _CONTRACTION_END_RE = re.compile(
     r"(?<=[^\W\d_])(?:n['\u2019]t|['\u2019](?:d|ll|m|re|ve))(?![^\W_])"
 )
-_BULLET_RE = re.compile(r"^\s*[-*+]\s")
-_NUMBERED_RE = re.compile(r"^\s*(\d{1,9})[.)]\s")
-_QUOTE_RE = re.compile(r"^\s*+(?:>\s*+)++")
 # A table row stands between two "|". Below the header of a Markdown table is a line
 # such as "| --- | :-: |", whose outer pipes may be missing. The lines "+---+" and
 # "+===+", the second one below the header, belong to reStructuredText.
@@ -36,7 +41,10 @@ _GRID_RULE_RE = re.compile(r"^\s*+\+(?:[-=]++\+)++\s*$")
 _CELL_END_RE = re.compile(r"(?<!\\)\|")
 _HEADING_LINE_RE = re.compile(r"^ {0,3}#{1,6}[ \t].*$")
 _RULE_LINE_RE = re.compile(r"^ {0,3}(?:=+|-{2,}|\*{3,}|_{3,})[ \t]*$")
-_LEADING_MARKUP_RE = re.compile(r"^\s*(?:>\s*|(?:[-*+]|#{1,6}|\d+[.)])(?:\s+|$))+")
+_LEADING_MARKUP_RE = re.compile(r"^\s*(?:>\s*|(?:[-*+]|#{1,6})(?:\s+|$))+")
+# The same at the start of a heading or a list item, with its number. One of four
+# digits or more is rather a year, as in "1998. The hall opens.", and is kept.
+_ITEM_MARKUP_RE = re.compile(r"^\s*(?:>\s*|(?:[-*+]|#{1,6}|\d{1,3}[.)])(?:\s+|$))+")
 _WHITESPACE_RE = re.compile(r"\s+")
 # Invisible characters inside a word: the soft hyphen, the word joiner and the
 # zero-width no-break space. Not the zero-width space, which separates words in
@@ -154,20 +162,8 @@ def _fence_states(lines: list[str]) -> list[bool]:
 
     The lines are read as a whole document: the first fence line opens a block.
     """
-    states: list[bool] = []
-    fence = ""
-    for line in lines:
-        marker = FENCE_RE.match(line)
-        if fence:
-            states.append(True)
-            if marker and marker[1].startswith(fence) and not marker[2].strip():
-                fence = ""
-        elif marker and not (marker[1][0] == "`" and "`" in marker[2]):
-            fence = marker[1]
-            states.append(True)
-        else:
-            states.append(False)
-    return states
+    code = fenced_lines(lines)
+    return [number in code for number in range(len(lines))]
 
 
 def _is_rule(line: str) -> bool:
@@ -211,7 +207,8 @@ def split_sentences(
     paragraph only if the number is 1 or the next one of a list, so the year in
     "the flood of" and "1987. It" on the next line is text. The lines of a block
     quote are read as a text of their own, so a sentence may go on from one to
-    the next.
+    the next. In plain text, "> 39 degrees" on a line that goes on from the one
+    before means "more than 39" and is no quote.
 
     Every row of a table is one sentence, whatever is in it. If the header of a
     Markdown table is in ``text`` too, it is not returned itself, but each cell gets
@@ -244,21 +241,26 @@ def split_sentences(
     sentences: list[str] = []
     current: list[str] = []
     header: list[str] = []  # of the table that is being read
-    next_numbers: set[int] = set()  # that go on a numbered list
+    numbers = ListNumbers()
+    markup = _LEADING_MARKUP_RE  # what to remove from the start of the sentence
     in_block = False  # the line before belongs to the same paragraph or item
     in_table = False
     depth = 0  # of the block quote
     quoted_code = False
 
     def flush() -> None:
-        cleaned = _LEADING_MARKUP_RE.sub("", " ".join(current))
+        nonlocal markup
+        cleaned = markup.sub("", " ".join(current))
+        markup = _LEADING_MARKUP_RE
         cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()
         if cleaned:
             sentences.append(cleaned)
         current.clear()
 
     for number, (line, skipped) in enumerate(zip(lines, left_out)):
-        quote = None if skipped else _QUOTE_RE.match(line)
+        quote = None if skipped else QUOTE_RE.match(line)
+        if quote and not code_fences and is_comparison(lines, number):
+            quote = None
         if quote:
             line = line[quote.end() :]
             if quote[0].count(">") > depth:
@@ -278,12 +280,13 @@ def split_sentences(
         if _HEADING_LINE_RE.match(line):
             flush()
             current.append(line)
+            markup = _ITEM_MARKUP_RE
             flush()
             in_block = in_table = False
-            next_numbers.clear()
+            numbers.clear()
             continue
         below = lines[number + 1] if number + 1 < len(lines) else ""
-        below = _QUOTE_RE.sub("", below) if quote else below
+        below = QUOTE_RE.sub("", below) if quote else below
         if _BELOW_HEADER_RE.match(below) and "|" in line and not _BELOW_HEADER_RE.match(line):
             flush()
             header, in_table, in_block = _cells(line), True, False
@@ -303,19 +306,18 @@ def split_sentences(
             in_block = False
             continue
         in_table = False
-        numbered = _NUMBERED_RE.match(line)
-        if numbered and in_block and int(numbered[1]) not in {1, *next_numbers}:
-            numbered = None
-        if numbered or _BULLET_RE.match(line):
+        numbered = numbers.starts_item(line, in_paragraph=in_block)
+        if numbered or BULLET_RE.match(line):
             flush()
-        elif not in_block and not line[0].isspace():
-            next_numbers.clear()
-        if numbered:
-            next_numbers.add(int(numbered[1]) + 1)
+            markup = _ITEM_MARKUP_RE
         in_block = True
+        # A number that begins a sentence on a line of its own belongs to the text after it.
+        label = 0 if numbered or not current else -1
+        if label == 0 and BULLET_RE.match(line):
+            label = 1  # "- 1998. The hall opens."
         for position, word in enumerate(line.split()):
             current.append(word)
-            if ends_sentence(word, first_on_line=position == 0 and numbered is not None):
+            if ends_sentence(word, first_on_line=position == label):
                 flush()
     flush()
     return sentences

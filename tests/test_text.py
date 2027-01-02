@@ -304,3 +304,46 @@ def test_split_sentences_stays_fast_on_odd_text(text: str):
     started = time.perf_counter()
     split_sentences("x\n" + text)
     assert time.perf_counter() - started < 5.0
+
+
+@pytest.mark.parametrize(
+    ("text", "sentences"),
+    [
+        ("The fee is\n20. Pay at the desk.", ["The fee is 20.", "Pay at the desk."]),
+        ("The fee is\n20.\nPay at the desk.", ["The fee is 20.", "Pay at the desk."]),
+        ("See the rules (part\n3) before you go.", ["See the rules (part 3) before you go."]),
+        # Years in front of entries, as in a history of the house.
+        ("1998. The hall opens.\n2004. The pool opens.", ["1998. The hall opens.", "2004. The pool opens."]),
+        ("It was built.\n\n1998. The hall opens.", ["It was built.", "1998. The hall opens."]),
+        ("It was built.\n1998. The hall opens.", ["It was built.", "1998. The hall opens."]),
+        ("- 1998. The hall opens.\n- 2004. The pool opens.", ["1998. The hall opens.", "2004. The pool opens."]),
+        ("It is closed.\n20. Pay at the desk.", ["It is closed.", "20. Pay at the desk."]),
+        # Numbers of lists are still removed.
+        ("- 1. Open it\n- 2. Turn it", ["Open it", "Turn it"]),
+        ("99. Open it\n100. Turn it", ["Open it", "Turn it"]),
+        ("## 3. Fees\nPay at the desk.", ["Fees", "Pay at the desk."]),
+    ],
+)
+def test_a_number_is_removed_only_where_a_list_can_start(text: str, sentences: list[str]):
+    assert split_sentences(text) == sentences
+
+
+@pytest.mark.parametrize(
+    ("text", "sentences"),
+    [
+        ("Call if the reading is\n> 39 degrees today.", ["Call if the reading is > 39 degrees today."]),
+        ("Call if it is\n>39 degrees today.", ["Call if it is >39 degrees today."]),
+        # Quotes, as in a mail.
+        ("Bob wrote:\n> 3 people came", ["Bob wrote:", "3 people came"]),
+        ("Bob wrote\n> 3 people came\n> to the hall", ["Bob wrote", "3 people came to the hall"]),
+        ("It is done.\n> 3 people came", ["It is done.", "3 people came"]),
+        ("\n> 3 people came", ["3 people came"]),
+        ("Bob wrote\n> nobody came", ["Bob wrote", "nobody came"]),
+    ],
+)
+def test_more_than_a_number_is_no_quote_in_plain_text(text: str, sentences: list[str]):
+    assert split_sentences(text, code_fences=False) == sentences
+
+
+def test_a_line_with_a_greater_than_sign_is_a_quote_in_markdown():
+    assert split_sentences("The reading is\n> 39 degrees") == ["The reading is", "39 degrees"]

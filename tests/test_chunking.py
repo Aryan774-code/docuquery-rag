@@ -73,3 +73,36 @@ def test_iter_documents_filters_and_sorts(docs_dir: Path):
 def test_iter_documents_rejects_missing_directory(tmp_path: Path):
     with pytest.raises(NotADirectoryError):
         list(iter_documents(tmp_path / "missing"))
+
+
+HALL = (
+    "The village hall has a long history. The hall has been open to the public since\n"
+    "1998. It seats two hundred people. The yearly fee for hall members is\n"
+    "20. Pay it at the desk."
+)
+
+
+@pytest.mark.parametrize("source", ["hall.txt", "hall.md"])
+@pytest.mark.parametrize("prefix", ["", "> "])
+def test_a_chunk_does_not_end_before_a_number_that_starts_a_line(source: str, prefix: str):
+    """The number was taken for that of a list item, so a chunk could end in the sentence."""
+    text = "\n".join(prefix + line for line in HALL.split("\n"))
+    for size in range(12, 30):
+        for chunk in chunk_text(text, source, chunk_size=size, overlap=0):
+            assert chunk.text.endswith(".")
+
+
+def test_a_chunk_does_not_end_before_more_than_a_number_in_plain_text():
+    text = "Ask at the desk first. Call the nurse if the reading is\n> 39 degrees. Then wait."
+    chunks = chunk_text(text, "dose.txt", chunk_size=13, overlap=0)
+    assert [chunk.text for chunk in chunks] == [
+        "Ask at the desk first.",
+        "Call the nurse if the reading is\n> 39 degrees. Then wait.",
+    ]
+
+
+def test_chunks_still_end_between_list_items():
+    text = "Steps to take:\n" + "\n".join(f"{n}. Turn the wheel {n} times" for n in range(1, 9))
+    chunks = chunk_text(text, "list.txt", chunk_size=15, overlap=0)
+    assert len(chunks) > 2
+    assert all(chunk.text.split()[0].rstrip(".").isdigit() for chunk in chunks[1:])

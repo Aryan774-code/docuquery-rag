@@ -50,13 +50,14 @@ error: package.json exists and is not a docuquery index; choose another --index 
 
 `index` will not replace a file that it did not write. This usually means a
 mistyped `--index`. If the file really is an old index that got damaged
-(truncated, or not JSON any more), pass `--force` to replace it.
+(truncated, or not JSON any more), pass `--force` to replace it. In Python,
+`index_documents()` raises `ValueError` for the same reason; there it is `force=True`.
 
 ## "unsupported index format"
 
 The index was written by another version of docuquery. Stored chunks are only
 valid for the version that made them, so build the index again:
-`docuquery index <dir>`. Versions 0.8.0 and 0.8.1 use format 6, version 0.7.0 format 5 and
+`docuquery index <dir>`. Version 0.9.0 uses format 7, versions 0.8.0 and 0.8.1 format 6, version 0.7.0 format 5 and
 versions 0.3.0 to 0.6.0 format 4; an older index is rebuilt automatically the first
 time you run `index`, with the chunk settings and the JSON Lines fields it had. If you use `--hybrid`, give `--embedder`
 in that run as well. Vectors of text that did not change are reused.

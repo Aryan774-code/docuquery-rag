@@ -16,6 +16,7 @@ from docuquery.bm25 import BM25Index
 from docuquery.chunking import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_OVERLAP,
+    SUPPORTED_EXTENSIONS,
     Chunk,
     chunk_text,
     decode_document,
@@ -28,7 +29,7 @@ from docuquery.text import tokenize
 
 # Raise this whenever the file layout, the chunker or the tokenizer changes:
 # incremental updates reuse stored chunks and terms only within one version.
-FORMAT_VERSION = 6
+FORMAT_VERSION = 7
 # Goes up when the same HTML file gives other text than before: the chunks of an
 # index with a lower number are then not reused for HTML files.
 HTML_READER = 3
@@ -339,13 +340,45 @@ def choose_chunk_settings(
 def is_index_file(path: Path) -> bool:
     """Whether ``path`` holds a docuquery index of any format version.
 
-    This is what ``docuquery index`` checks before it replaces a file.
+    This is checked before a file is replaced, see :func:`check_index_target`.
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return False
     return isinstance(data, dict) and "format_version" in data and "chunks" in data
+
+
+def check_index_target(
+    path: Path, directory: Path, *, force: bool = False, python: bool = False
+) -> None:
+    """Make sure that writing an index of ``directory`` to ``path`` destroys no other file.
+
+    With ``force`` a file that is not an index may be replaced, but still no
+    document in ``directory``. ``python`` makes the message name the arguments of
+    a Python function instead of the command line options.
+
+    Raises:
+        ValueError: if the index may not be written there.
+    """
+    option, other, forcing = (
+        ("index_path", "index_path", "force=True")
+        if python
+        else ("--index", "--index path", "--force")
+    )
+    if (
+        path.suffix.lower() in SUPPORTED_EXTENSIONS
+        and directory.resolve() in path.resolve().parents
+    ):
+        raise ValueError(
+            f"{option} {path.as_posix()} is a document path inside "
+            f"{directory.as_posix()}; choose a name such as index.json"
+        )
+    if path.is_file() and not force and not is_index_file(path):
+        raise ValueError(
+            f"{path.as_posix()} exists and is not a docuquery index; "
+            f"choose another {other}, or pass {forcing} to replace the file"
+        )
 
 
 @dataclass(frozen=True, slots=True)
