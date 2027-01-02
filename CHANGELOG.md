@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.1 - 2027-01-02
+
+The index format did not change and an index of 0.9.0 keeps working. Run
+`docuquery index <dir>` once after the upgrade if your documents have block quotes: files
+with a `>` in them and `.jsonl` files are read again, the others and the vectors are
+reused. Search results and scores stay the same.
+
+### Fixed
+
+- **A sentence in a long block quote is no longer cut where a chunk begins.** If a chunk
+  began in the middle of a line with a `>`, the offline answerer ended its first sentence
+  at the end of that line: "It has been open since" was quoted without the "1998." of the
+  next line. Each chunk now stores how many `>` stand before its first word
+  (`quote_depth` in the index file).
+- **In a plain text file, a number after the `>` of a quote is not "more than".** "> 2004."
+  on the last line of a quote could come back as "near > 2004.".
+
 ## 0.9.0 - 2027-01-02
 
 **The index has to be rebuilt.** Run `docuquery index <dir>` once after the
