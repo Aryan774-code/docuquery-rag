@@ -14,8 +14,9 @@ reused. Search results and scores stay the same.
   at the end of that line: "It has been open since" was quoted without the "1998." of the
   next line. Each chunk now stores how many `>` stand before its first word
   (`quote_depth` in the index file).
-- **In a plain text file, a number after the `>` of a quote is not "more than".** "> 2004."
-  on the last line of a quote could come back as "near > 2004.".
+- **In a plain text file, a number after the `>` of a quote is not "more than".** If the
+  line before it had no `>` of its own, or the chunk began in that line, "> 2004." at the
+  end of a quote came back as "near > 2004.". Outside a quote, "> 5 kg" is still kept.
 
 ## 0.9.0 - 2027-01-02
 

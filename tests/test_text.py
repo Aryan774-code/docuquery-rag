@@ -365,3 +365,14 @@ def test_a_line_with_a_greater_than_sign_is_a_quote_in_markdown():
 @pytest.mark.parametrize("markdown", [True, False])
 def test_a_piece_that_begins_in_a_quoted_line(text, depth, sentences, markdown):
     assert split_sentences(text, code_fences=markdown, quote_depth=depth) == sentences
+
+
+def test_a_number_in_a_plain_text_quote_is_not_a_comparison():
+    """The line before it goes on with the quote without a mark of its own."""
+    quote = "> The hall near\nthe pool is from\n> 2004. It is large."
+    assert split_sentences(quote, code_fences=False) == [
+        "The hall near the pool is from 2004.",
+        "It is large.",
+    ]
+    after = "> It is large.\n\nThe load is\n> 5 kg."
+    assert split_sentences(after, code_fences=False) == ["It is large.", "The load is > 5 kg."]
