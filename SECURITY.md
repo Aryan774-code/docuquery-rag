@@ -21,8 +21,8 @@ server you name, or runs a local model.
 
 ## What it protects against
 
-- **Reading outside the folder.** Symbolic links that lead out of the document
-  folder are not followed. An index file whose chunk paths are absolute or
+- **Reading outside the folder.** A file that a symbolic link or a Windows junction
+  in the document folder leads to is not read if it is outside that folder. An index file whose chunk paths are absolute or
   contain `..` is refused.
 - **Overwriting your files.** `index` will not replace a file that is not a
   docuquery index unless you pass `--force`, and will not write the index over
