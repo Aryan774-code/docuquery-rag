@@ -108,8 +108,30 @@ def test_html_on_one_line_still_separates_blocks():
     )
     assert [(part.heading, part.text, part.lines) for part in parts] == [
         ("One", "First block.\n\nSecond block.", [1, 1, 1]),
-        ("Two", "a b\nc d", [1, 1]),
+        ("Two", "a b\n\nc d", [1, 1, 1]),
     ]
+
+
+def test_html_rows_and_terms_start_a_paragraph_and_their_lines_stay_together():
+    (part,) = html_parts(
+        "<table>\n<tr>\n<th>Plan\n<th>Storage\n<tr>\n<td>Basic\n<td>5 GB\n</table>"
+        "<dl><dt>Basic<dd>small<dd>cheap<dt>Plus<dd>large</dl>"
+    )
+    assert part.text == "Plan\nStorage\n\nBasic\n5 GB\n\nBasic\nsmall\ncheap\n\nPlus\nlarge"
+
+
+@pytest.mark.parametrize(
+    ("page", "text"),
+    [
+        ("<button>Save</button><button>Cancel</button>", "Save Cancel"),
+        ("Press<button>Save</button>now", "Press Save now"),
+        ("Note<textarea>your text</textarea>end", "Note your text end"),
+        ("Size<select><option>S<option>M</select>end", "Size\nS\nM end"),
+        ("<p>un<b>believ</b>able <span>wi</span>de", "unbelievable wide"),
+    ],
+)
+def test_form_controls_end_a_word(page: str, text: str):
+    assert [part.text for part in html_parts(page)] == [text]
 
 
 def test_inline_tags_do_not_split_words_and_whitespace_is_collapsed():

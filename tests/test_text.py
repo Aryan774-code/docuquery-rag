@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from docuquery.text import split_sentences, stem, tokenize
@@ -210,3 +212,95 @@ def test_split_sentences_separates_headings_from_text_without_blank_lines():
 
 def test_split_sentences_drops_heading_underlines():
     assert split_sentences("A title\n=======\nBody text.") == ["A title", "Body text."]
+
+
+def test_a_year_at_the_start_of_a_wrapped_line_is_not_a_list_number():
+    """The line was taken for list item 1987, and the year was dropped as its number."""
+    assert split_sentences("The bridge fell after the flood of\n1987. It was rebuilt.") == [
+        "The bridge fell after the flood of 1987.",
+        "It was rebuilt.",
+    ]
+    assert split_sentences("- It fell after the flood of\n  1987. It was rebuilt.") == [
+        "It fell after the flood of 1987.",
+        "It was rebuilt.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "items"),
+    [
+        ("Steps:\n1. Open it\n2. Turn it\n3. Close it", ["Steps:", "Open it", "Turn it", "Close it"]),
+        ("Steps:\n1) Open it\n2) Turn it", ["Steps:", "Open it", "Turn it"]),
+        ("1. Open it\n   slowly\n2. Turn it", ["Open it slowly", "Turn it"]),
+        ("1. Open\n   1. left\n   2. right\n2. Turn", ["Open", "left", "right", "Turn"]),
+        ("1. Open it\n\n   More on it\n2. Turn it", ["Open it", "More on it", "Turn it"]),
+        ("7. Turn it\n8. Close it", ["Turn it", "Close it"]),  # a chunk from the middle of a list
+        ("## Steps\n4. Turn it\n5. Close it", ["Steps", "Turn it", "Close it"]),
+        ("Steps:\n- Open it\n- Turn it", ["Steps:", "Open it", "Turn it"]),
+    ],
+)
+def test_lists_are_still_split_into_their_items(text: str, items: list[str]):
+    assert split_sentences(text) == items
+
+
+@pytest.mark.parametrize(
+    ("text", "sentences"),
+    [
+        ("> The ferry leaves every\n> morning at nine.", ["The ferry leaves every morning at nine."]),
+        (">The ferry leaves every\n>morning at nine.", ["The ferry leaves every morning at nine."]),
+        ("> The ferry leaves every\nmorning at nine.", ["The ferry leaves every morning at nine."]),
+        ("> First paragraph\n>\n> second paragraph", ["First paragraph", "second paragraph"]),
+        ("> First quote\n\n> second quote", ["First quote", "second quote"]),
+        ("She wrote\n> a quote", ["She wrote", "a quote"]),
+        ("> An answer\n> > an older mail", ["An answer", "an older mail"]),
+        ("> - one\n> - two", ["one", "two"]),
+        ("> ## Title\n> Text below it", ["Title", "Text below it"]),
+        ("> Before\n> ```\n> x = 1\n> ```\n> after", ["Before", "after"]),
+    ],
+)
+def test_a_block_quote_is_read_as_a_text_of_its_own(text: str, sentences: list[str]):
+    assert split_sentences(text) == sentences
+
+
+def test_every_table_row_is_one_sentence_with_the_names_of_its_columns():
+    table = (
+        "| Plan | Storage | Note |\n| :--- | ---: | --- |\n"
+        "| Basic tier | 5 GB | Good. Cheap. |\n| Plus tier | 50 GB | |\nAfter the table."
+    )
+    rows = [
+        "Plan: Basic tier | Storage: 5 GB | Note: Good. Cheap.",
+        "Plan: Plus tier | Storage: 50 GB",
+        "After the table.",
+    ]
+    assert split_sentences(table) == rows
+    assert split_sentences("\n".join("> " + line for line in table.split("\n"))) == rows
+
+
+@pytest.mark.parametrize(
+    ("text", "rows"),
+    [
+        # A chunk that starts behind the header of a long table.
+        ("| Basic tier | 5 GB |\n| Plus tier | 50 GB |", ["Basic tier | 5 GB", "Plus tier | 50 GB"]),
+        ("Plan | Storage\n--- | ---\nBasic | 5 GB", ["Plan: Basic | Storage: 5 GB"]),
+        ("| A \\| B | C |\n| --- | --- |\n| 1 | 2 | 3 |", ["A \\| B: 1 | C: 2 | 3"]),
+        # The header belongs to its own table only.
+        ("| A |\n| - |\n| 1 |\n\n| 2 | 3 |", ["A: 1", "2 | 3"]),
+        ("+---+---+\n| A | B |\n+===+===+\n| 1 | 2 |\n+---+---+", ["A: 1 | B: 2"]),
+        # Not tables.
+        ("|x| is the size\nof x.", ["|x| is the size of x."]),
+        ("Use a | b to\nchoose.", ["Use a | b to choose."]),
+    ],
+)
+def test_other_tables_and_lines_with_pipes(text: str, rows: list[str]):
+    assert split_sentences(text) == rows
+
+
+@pytest.mark.parametrize(
+    "text",
+    [" " * 200_000 + "x", "|" * 200_000, "| " * 100_000, "|-" * 100_000, "> " * 100_000,
+     "1. a\n" * 40_000, "a | b\n--- | ---\n" * 30_000],
+)
+def test_split_sentences_stays_fast_on_odd_text(text: str):
+    started = time.perf_counter()
+    split_sentences("x\n" + text)
+    assert time.perf_counter() - started < 5.0

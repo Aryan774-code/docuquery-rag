@@ -191,6 +191,16 @@ def test_deeply_nested_pages_are_read():
     assert visible(page) == "a b"
 
 
+def test_html_files_indexed_by_0_8_0_are_read_again(tmp_path: Path):
+    """Buttons and table rows give other text now; the index format is the same."""
+    (tmp_path / "page.html").write_text("<button>Save</button><button>Cancel</button>", "utf-8")
+    data = build_index(tmp_path).to_dict()
+    data["html_reader"] = 2
+    data["chunks"][0]["text"] = "SaveCancel"
+    update = update_index(tmp_path, DocIndex.from_dict(data))
+    assert [chunk.text for chunk in update.index.chunks] == ["Save Cancel"]
+
+
 def test_an_index_of_an_older_version_loses_its_hidden_text(tmp_path: Path):
     root = tmp_path / "docs"
     root.mkdir()

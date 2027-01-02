@@ -434,20 +434,22 @@ def test_a_folder_that_only_junctions_lead_to_is_kept(
     assert _index_and_status(docs_dir, tmp_path / "i.json", capsys) == (0, expected, "")
 
 
-def test_a_junction_out_of_the_document_folder_is_still_skipped_with_a_warning(
+def test_a_junction_out_of_the_document_folder_gives_one_warning_and_is_not_listed(
     docs_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
-    junction: Callable[[Path, Path], None],
+    junction: Callable[[Path, Path], None], monkeypatch: pytest.MonkeyPatch,
 ):
     outside = tmp_path / "private"
     outside.mkdir()
     (outside / "secret.md").write_text("The vault password is tomato-pie.\n", encoding="utf-8")
+    (outside / "other.md").write_text("The cellar key is under the mat.\n", encoding="utf-8")
     junction(docs_dir / "linked", outside)
+    listed: list[str] = []
+    scandir = os.scandir
+    monkeypatch.setattr(os, "scandir", lambda path: listed.append(str(path)) or scandir(path))
     code, files, err = _index_and_status(docs_dir, tmp_path / "i.json", capsys)
     assert (code, files) == (3, PLAIN)
-    assert err.count("warning: skipped") == 1
-    assert (
-        "skipped linked/secret.md: it resolves to a file outside the document folder" in err
-    )
+    assert err == "warning: skipped linked: it resolves to a folder outside the document folder\n"
+    assert listed and not [path for path in listed if "linked" in path or "private" in path]
 
 
 def test_a_document_folder_reached_through_a_link_is_indexed(
