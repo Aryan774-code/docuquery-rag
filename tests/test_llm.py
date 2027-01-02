@@ -242,6 +242,47 @@ def test_extractive_quotes_rows_of_a_table_and_not_the_whole_table():
     assert client.answer(question, [retrieved(table)]) == "Plan: Plus tier | Storage: 50 GB [1]"
 
 
+COMMANDS = (
+    "| Command | Purpose | Exit code |\n| --- | --- | --- |\n"
+    "| `flow run` | run once | 0 success, 1 failed |\n"
+    "| `flow resume` | continue an interrupted run | 0 success, 2 still running |\n"
+    "| `flow status` | show one run | 0 |"
+)
+RESUME_ROW = (
+    "Command: `flow resume` | Purpose: continue an interrupted run"
+    " | Exit code: 0 success, 2 still running"
+)
+
+
+def test_the_names_of_columns_do_not_bring_every_row_into_the_answer():
+    sentence = "An interrupted command ends with exit code 130."
+    found = [retrieved(COMMANDS, rank=1), retrieved(sentence, rank=2, score=0.5)]
+    answer = ExtractiveClient().answer("Which exit code has an interrupted run of flow?", found)
+    assert answer.split("\n")[:2] == [f"{RESUME_ROW} [1]", f"{sentence} [2]"]
+
+
+def test_rows_that_match_different_words_are_both_quoted_before_a_sentence():
+    sentence = "The exit code is a number."
+    found = [retrieved(COMMANDS, rank=1), retrieved(sentence, rank=2, score=0.5)]
+    answer = ExtractiveClient().answer("What is the exit code of resume and of status?", found)
+    lines = answer.split("\n")
+    assert lines[0] == f"{RESUME_ROW} [1]"
+    assert lines[1] == "Command: `flow status` | Purpose: show one run | Exit code: 0 [1]"
+
+
+def test_rows_are_quoted_when_only_the_names_of_the_columns_match():
+    answer = ExtractiveClient().answer("Which exit codes are there?", [retrieved(COMMANDS)])
+    assert len(answer.split("\n")) == 3
+
+
+def test_a_row_is_compared_with_rows_of_its_own_table_only():
+    other = COMMANDS.replace("Command", "Program").replace("flow", "scrape")
+    answer = ExtractiveClient(max_sentences=2).answer(
+        "Which exit code has an interrupted run?", [retrieved(COMMANDS), retrieved(other, rank=2)]
+    )
+    assert [line.split("`")[1] for line in answer.split("\n")] == ["flow resume", "scrape resume"]
+
+
 @pytest.mark.parametrize(
     ("page", "answer"),
     [

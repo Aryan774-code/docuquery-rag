@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.2 - 2027-01-02
+
+Only the answers of the offline answerer change. An index of 0.9.0 or 0.9.1 can be used as
+it is, and search results and scores stay the same.
+
+### Fixed
+
+- **Rows of a table no longer push out the sentence that has the answer.** Since 0.8.1 a
+  row is quoted with the names of its columns, and these counted as a match in every row.
+  Asked "Which exit code is used for an interrupted run?", a table with a column "Exit
+  code" filled all three places of the answer with its rows. The names now count for a row
+  only if no other row of the table matches the same words and more in its cells. The best
+  row is quoted as before, and a question about two rows still gets both.
+
 ## 0.9.1 - 2027-01-02
 
 The index format did not change and an index of 0.9.0 keeps working. Run

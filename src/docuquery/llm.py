@@ -21,7 +21,7 @@ from typing import Any, Protocol, runtime_checkable
 from docuquery.index import RetrievedChunk
 from docuquery.net import check_http_url
 from docuquery.structure import MARKDOWN_EXTENSIONS, parse_with_code
-from docuquery.text import split_sentences, tokenize
+from docuquery.text import TableRow, split_sentences, tokenize
 
 DEFAULT_MODEL = "claude-sonnet-5-6"
 MODEL_ENV_VAR = "DOCUQUERY_MODEL"
@@ -105,6 +105,9 @@ class ExtractiveClient:
 
     Each sentence is scored by the fraction of distinct question terms it
     contains, plus a small bonus for coming from a higher-ranked chunk.
+    The names of the columns are the same in every row of a table. They count for
+    a row unless another one matches the same terms and more in its cells, so that
+    one good row does not bring the rest of its table along.
     Sentences with no overlap are never returned, and neither are headings, very
     short fragments, sentences that are themselves questions, or lines of fenced
     code in Markdown sources.
@@ -126,19 +129,19 @@ class ExtractiveClient:
     def answer(self, question: str, contexts: Sequence[RetrievedChunk]) -> str:
         """Return up to ``max_sentences`` cited sentences, one per line."""
         self.last_cited = ()
-        query_terms = set(tokenize(question))
+        query_terms = frozenset(tokenize(question))
         if not query_terms or not contexts:
             return NO_ANSWER
         top_score = max(context.score for context in contexts) or 1.0
 
-        candidates: list[tuple[float, int, int, str]] = []
+        found: list[tuple[RetrievedChunk, int, str, frozenset[str]]] = []
         seen: set[str] = set()
         for context in contexts:
             markdown = context.chunk.source.lower().endswith(MARKDOWN_EXTENSIONS)
             headings = context.chunk.heading_lines
             if headings is None:  # a chunk put together by hand
-                found = parse_with_code(context.chunk.text, markdown=markdown)[3]
-                headings = tuple((number, number) for number in found)
+                lines = parse_with_code(context.chunk.text, markdown=markdown)[3]
+                headings = tuple((number, number) for number in lines)
             sentences = split_sentences(
                 context.chunk.text,
                 code_fences=markdown,
@@ -153,11 +156,23 @@ class ExtractiveClient:
                 if key in seen:
                     continue
                 seen.add(key)
-                overlap = len(query_terms & set(tokenize(sentence)))
-                if overlap == 0:
-                    continue
-                score = overlap / len(query_terms) + 0.1 * (context.score / top_score)
-                candidates.append((score, context.rank, position, sentence))
+                matched = query_terms.intersection(tokenize(sentence))
+                if matched:
+                    found.append((context, position, sentence, matched))
+
+        in_cells: dict[tuple[str, tuple[str, ...]], set[frozenset[str]]] = {}  # by table
+        for context, _, sentence, _ in found:
+            if isinstance(sentence, TableRow) and sentence.columns:
+                table = (context.chunk.source, sentence.columns)
+                in_cells.setdefault(table, set()).add(query_terms.intersection(tokenize(sentence.cells)))
+        candidates: list[tuple[float, int, int, str]] = []
+        for context, position, sentence, matched in found:
+            if isinstance(sentence, TableRow) and sentence.columns:
+                own = query_terms.intersection(tokenize(sentence.cells))
+                if any(own < other for other in in_cells[context.chunk.source, sentence.columns]):
+                    matched = own
+            score = len(matched) / len(query_terms) + 0.1 * (context.score / top_score)
+            candidates.append((score, context.rank, position, sentence))
 
         if not candidates:
             return NO_ANSWER
