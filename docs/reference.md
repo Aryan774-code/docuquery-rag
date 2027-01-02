@@ -1,6 +1,6 @@
 # Reference
 
-Every command, option, setting and exit code of docuquery 0.9.1, followed by
+Every command, option, setting and exit code of docuquery 0.9.2, followed by
 the rules for chunks, terms and scores. The JSON output and the exit codes are
 a contract for other programs; [integration.md](integration.md) has every key. A test fails when a command line
 option exists that this page does not mention.
@@ -361,7 +361,8 @@ What counts as one sentence besides prose:
   it has four digits or more, as in "1998. The hall opens." A line that starts with `- ` is always an item, also if the dash was a pause.
 - **A row of a table.** It is quoted whole, on one line. If the header of a Markdown table
   is in the same chunk, each cell gets the name of its column, which is the one change to
-  the words of a document: `Plan: Plus tier | Storage: 50 GB`. Names count for the match.
+  the words of a document: `Plan: Plus tier | Storage: 50 GB`. Names count for the match,
+  but not for a row if another row of the table matches the same words and more in its cells.
   The header is not returned. In HTML a row is quoted without names and pipes, and a term
   of a `<dl>` together with its description. Simple tables of reStructuredText (columns
   under `=====`) are read as prose.

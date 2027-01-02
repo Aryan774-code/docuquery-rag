@@ -178,6 +178,23 @@ def _cells(row: str) -> list[str]:
     return cells[:-1] if len(cells) > 1 and not cells[-1] else cells
 
 
+class TableRow(str):
+    """A table row as :func:`split_sentences` returns it, with what it was made of.
+
+    ``columns`` holds the names of the columns, and is empty if they are not known.
+    ``cells`` is the text of the row without them.
+    """
+
+    columns: tuple[str, ...]
+    cells: str
+
+    def __new__(cls, text: str, columns: Sequence[str], cells: Sequence[str]) -> TableRow:
+        row = super().__new__(cls, text)
+        row.columns = tuple(columns)
+        row.cells = " | ".join(cells)
+        return row
+
+
 def _quote_row(cells: Sequence[str], header: Sequence[str]) -> str:
     """Write a table row on one line, with the name of its column before each cell."""
     named = []
@@ -213,7 +230,7 @@ def split_sentences(
 
     Every row of a table is one sentence, whatever is in it. If the header of a
     Markdown table is in ``text`` too, it is not returned itself, but each cell gets
-    the name of its column: "Plan: Plus | Storage: 50 GB".
+    the name of its column: "Plan: Plus | Storage: 50 GB". Rows are :class:`TableRow`.
 
     With ``code_fences`` true, fenced code blocks are left out entirely: a line
     of code is not a sentence. Pass false for plain text sources.
@@ -305,9 +322,10 @@ def split_sentences(
             flush()
             if not in_table:
                 header, in_table = [], True
-            row = _WHITESPACE_RE.sub(" ", _quote_row(_cells(line), header))
+            cells = _cells(line)
+            row = _WHITESPACE_RE.sub(" ", _quote_row(cells, header))
             if row:
-                sentences.append(row)
+                sentences.append(TableRow(row, header, cells))
             in_block = False
             continue
         in_table = False

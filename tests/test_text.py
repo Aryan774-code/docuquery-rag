@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from docuquery.text import split_sentences, stem, tokenize
+from docuquery.text import TableRow, split_sentences, stem, tokenize
 
 
 def test_tokenize_lowercases_and_drops_stopwords():
@@ -376,3 +376,12 @@ def test_a_number_in_a_plain_text_quote_is_not_a_comparison():
     ]
     after = "> It is large.\n\nThe load is\n> 5 kg."
     assert split_sentences(after, code_fences=False) == ["It is large.", "The load is > 5 kg."]
+
+
+def test_a_table_row_knows_its_columns_and_cells():
+    row, bare = split_sentences("| Plan | Storage |\n|---|---|\n| Plus | 50 GB |\n\n| a b | c |")
+    assert isinstance(row, TableRow) and isinstance(bare, TableRow)
+    assert (row, row.columns, row.cells) == (
+        "Plan: Plus | Storage: 50 GB", ("Plan", "Storage"), "Plus | 50 GB"
+    )
+    assert (bare, bare.columns, bare.cells) == ("a b | c", (), "a b | c")
