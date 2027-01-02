@@ -12,7 +12,7 @@ import pytest
 from docuquery import index as index_module
 from docuquery import index_documents
 from docuquery.cli import main
-from docuquery.index import DocIndex, build_index, update_index
+from docuquery.index import DocIndex, IndexFormatError, build_index, update_index
 
 
 def comparable(index: DocIndex) -> dict[str, Any]:
@@ -314,3 +314,46 @@ def test_cli_keeps_the_index_when_no_documents_are_left(
     assert run_index(docs_dir, path) == 1
     assert "was not changed" in capsys.readouterr().err
     assert path.read_bytes() == before
+
+
+def test_files_with_quotes_of_a_0_9_0_index_are_read_again(
+    tmp_path: Path, chunked: list[str], capsys: pytest.CaptureFixture[str]
+):
+    """That version did not store where a chunk begins in a quoted line. The format is the same."""
+    docs, path = tmp_path / "docs", tmp_path / "index.json"
+    docs.mkdir()
+    quote = "> The hall is old. It has been open\n> since\n> 1998. It is large."
+    (docs / "quote.md").write_text(quote, encoding="utf-8")
+    (docs / "plain.md").write_text("The pool is new. It is small.", encoding="utf-8")
+    (docs / "mail.jsonl").write_text(json.dumps({"text": quote}), encoding="utf-8")
+    main(["index", str(docs), "--index", str(path), "--chunk-size", "9", "--overlap", "0"])
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert [chunk["quote_depth"] for chunk in data["chunks"]].count(1) >= 2
+    del data["quote_reader"]
+    for chunk in data["chunks"]:
+        del chunk["quote_depth"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    question = ["ask", "Since when has it been open?", "--index", str(path), "--source", "quote.md"]
+    chunked.clear()
+    capsys.readouterr()
+
+    assert main(question) == 0  # it can still be read, with the old answer
+    assert "It has been open since 1998. [1]" not in capsys.readouterr().out
+
+    assert main(["index", str(docs), "--index", str(path)]) == 0
+    assert "0 added, 0 changed, 0 removed, 3 unchanged" in capsys.readouterr().out
+    assert chunked == ["quote.md"]  # plain.md is reused; this does not see .jsonl files
+    assert comparable(DocIndex.load(path)) == comparable(build_index(docs, 9, 0))
+    assert main(question) == 0
+    assert "It has been open since 1998. [1]" in capsys.readouterr().out
+
+    chunked.clear()
+    main(["index", str(docs), "--index", str(path)])
+    assert chunked == []
+
+
+def test_a_negative_quote_depth_is_refused(docs_dir: Path):
+    data = build_index(docs_dir).to_dict()
+    data["chunks"][0]["quote_depth"] = -1
+    with pytest.raises(IndexFormatError, match="quote_depth"):
+        DocIndex.from_dict(data)

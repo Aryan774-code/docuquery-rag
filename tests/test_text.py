@@ -347,3 +347,32 @@ def test_more_than_a_number_is_no_quote_in_plain_text(text: str, sentences: list
 
 def test_a_line_with_a_greater_than_sign_is_a_quote_in_markdown():
     assert split_sentences("The reading is\n> 39 degrees") == ["The reading is", "39 degrees"]
+
+
+@pytest.mark.parametrize(
+    ("text", "depth", "sentences"),
+    [
+        ("The hall is open since\n> 1998. It has a\n> kitchen.", 1,
+         ["The hall is open since 1998.", "It has a kitchen."]),
+        ("It has a\n> > kitchen.", 2, ["It has a kitchen."]),
+        ("> It has a\n> > kitchen.", 1, ["It has a kitchen."]),  # behind the first of two marks
+        ("It has a\nkitchen and\n> a stage.", 1, ["It has a kitchen and a stage."]),
+        ("It has a\n> > kitchen.", 1, ["It has a", "kitchen."]),  # a quote in the quote
+        ("It is so.\n\n> Another quote.", 1, ["It is so.", "Another quote."]),
+        ("It has a\n> kitchen.", 0, ["It has a", "kitchen."]),  # a paragraph, then a quote
+    ],
+)
+@pytest.mark.parametrize("markdown", [True, False])
+def test_a_piece_that_begins_in_a_quoted_line(text, depth, sentences, markdown):
+    assert split_sentences(text, code_fences=markdown, quote_depth=depth) == sentences
+
+
+def test_a_number_in_a_plain_text_quote_is_not_a_comparison():
+    """The line before it goes on with the quote without a mark of its own."""
+    quote = "> The hall near\nthe pool is from\n> 2004. It is large."
+    assert split_sentences(quote, code_fences=False) == [
+        "The hall near the pool is from 2004.",
+        "It is large.",
+    ]
+    after = "> It is large.\n\nThe load is\n> 5 kg."
+    assert split_sentences(after, code_fences=False) == ["It is large.", "The load is > 5 kg."]

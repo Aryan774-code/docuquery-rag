@@ -1,6 +1,6 @@
 # Reference
 
-Every command, option, setting and exit code of docuquery 0.9.0, followed by
+Every command, option, setting and exit code of docuquery 0.9.1, followed by
 the rules for chunks, terms and scores. The JSON output and the exit codes are
 a contract for other programs; [integration.md](integration.md) has every key. A test fails when a command line
 option exists that this page does not mention.
@@ -365,7 +365,8 @@ What counts as one sentence besides prose:
   The header is not returned. In HTML a row is quoted without names and pipes, and a term
   of a `<dl>` together with its description. Simple tables of reStructuredText (columns
   under `=====`) are read as prose.
-- **Lines of a block quote** belong together until an empty line, with or without `>`.
+- **Lines of a block quote** belong together until an empty line, with or without `>`,
+  also when a chunk begins in the middle of one of them.
   Outside Markdown, a `>` before a number that goes on from an unfinished line, such as
   "the reading is" and "> 39 degrees", means "more than".
 
@@ -377,7 +378,9 @@ BM25 postings. A file with another format version, missing fields or
 impossible values (a chunk path that leaves the folder, a negative line
 number, `k1: NaN`) is refused. Version 0.9.0 raised
 the format because code blocks in lists and numbers at the start of a line are read
-differently, which gives other chunks than before. The vectors of a hybrid search are a second file with its own `vectors_format`
+differently, which gives other chunks than before. Since version 0.9.1 each chunk also
+stores how many `>` of a block quote stand before its first word (`quote_depth`). An index
+without that can be used; the next `index` run reads the files with a `>` again. The vectors of a hybrid search are a second file with its own `vectors_format`
 (1 in this version).
 
 ## Python interface

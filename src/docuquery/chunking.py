@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from docuquery.htmlpage import HTML_EXTENSIONS, page_encoding
-from docuquery.structure import MARKDOWN_EXTENSIONS, Section, parse_with_code
+from docuquery.structure import MARKDOWN_EXTENSIONS, QUOTE_RE, Section, parse_with_code
 
 DEFAULT_CHUNK_SIZE = 120
 DEFAULT_OVERLAP = 30
@@ -34,7 +34,9 @@ class Chunk:
     right even when the chunk starts or ends in the middle of a code block.
     :func:`chunk_text` always fills it in; ``None`` means "not known", for a
     chunk that was put together by hand. ``heading_lines`` lists the lines that
-    are a heading in the same way.
+    are a heading in the same way. ``quote_depth`` is for a chunk that begins in
+    the middle of a line of a block quote: the number of ``>`` at the start of that
+    line that ``text`` does not show.
     """
 
     id: str
@@ -46,6 +48,7 @@ class Chunk:
     heading: str = ""
     code_lines: tuple[tuple[int, int], ...] | None = None
     heading_lines: tuple[tuple[int, int], ...] | None = None
+    quote_depth: int = 0
 
     @property
     def citation(self) -> str:
@@ -68,7 +71,7 @@ class Chunk:
 
         Raises:
             ValueError: if the source is not a relative path inside the document
-                folder, the index is negative, the line range is impossible or
+                folder, the index or the quote depth is negative, the line range is impossible or
                 ``code_lines`` or ``heading_lines`` are not ascending ranges
                 inside the chunk.
         """
@@ -82,11 +85,14 @@ class Chunk:
             heading=str(data.get("heading", "")),
             code_lines=_spans_from_json(data, "code_lines"),
             heading_lines=_spans_from_json(data, "heading_lines"),
+            quote_depth=int(data.get("quote_depth", 0)),  # up to 0.9.0 there was none
         )
         if not is_safe_source(chunk.source):
             raise ValueError(f"chunk source {chunk.source!r} is not a path inside the folder")
         if chunk.index < 0:
             raise ValueError(f"chunk index {chunk.index} is negative")
+        if chunk.quote_depth < 0:
+            raise ValueError(f"chunk quote_depth {chunk.quote_depth} is negative")
         if not 1 <= chunk.start_line <= chunk.end_line:
             raise ValueError(
                 f"chunk lines {chunk.start_line}-{chunk.end_line} are not a valid range"
@@ -240,6 +246,8 @@ def chunk_text(
         for start, end in _windows(section, chunk_size, overlap):
             first, last = words[start], words[end - 1]
             index = len(chunks)
+            shown = QUOTE_RE.match(text[first.start : last.end].partition("\n")[0])
+            marks = shown[0].count(">") if shown else 0
             chunks.append(
                 Chunk(
                     id=f"{source}#{index}",
@@ -251,6 +259,7 @@ def chunk_text(
                     heading=section.heading,
                     code_lines=_line_spans(code, first.line - 1, last.line - 1),
                     heading_lines=_line_spans(headings, first.line - 1, last.line - 1),
+                    quote_depth=max(section.quotes.get(first.line, 0) - marks, 0),
                 )
             )
     return chunks

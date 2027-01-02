@@ -278,7 +278,8 @@ returns the chunks `index` stores.
   They are now indexed, and `status` counts them. The first `index` run after
   an upgrade lists them as added; chunks of `.txt` and `.md` files are reused
   as before if the index was written by version 0.9.0 or later. An older index is
-  built again as a whole.
+  built again as a whole. In an index of 0.9.0, files with a `>` in them and `.jsonl`
+  files are read again once, to store where chunks begin in a block quote.
 - HTML files indexed by version 0.8.0 or older are read again by the first
   `index` run after an upgrade, although they did not change, so table rows and
   buttons are separated and, if version 0.5.1 or older wrote the index, hidden text
